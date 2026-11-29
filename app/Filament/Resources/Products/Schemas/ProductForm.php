@@ -87,6 +87,8 @@ class ProductForm
                 SpatieMediaLibraryFileUpload::make('images')
                     ->hiddenLabel()
                     ->collection(Product::IMAGES)
+                    // Shop photos must be served to visitors: never the private default disk.
+                    ->disk('public')->visibility('public')
                     ->multiple()
                     ->reorderable()
                     ->image()

@@ -102,6 +102,8 @@ class CampaignResource extends Resource
                         SpatieMediaLibraryFileUpload::make('banner')
                             ->label('Imagen de fondo (opcional)')
                             ->collection(Campaign::BANNER)
+                            // Shop photos must be served to visitors: never the private default disk.
+                            ->disk('public')->visibility('public')
                             ->image()
                             ->maxSize(5120)
                             ->helperText('Horizontal, al menos 1920 × 800 px.')
