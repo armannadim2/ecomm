@@ -41,7 +41,7 @@
             postal: @js((string) old('ship_postal_code', $address?->postal_code)),
             quotes: @js($deliveryQuotes),
             localCodes: @js($settings->local_delivery_enabled ? (string) $settings->local_delivery_postcodes : ''),
-            subtotal: @js($delivery->subtotal),
+            subtotal: @js($delivery->net()),
             productsTax: @js($delivery->tax - \App\Domain\Orders\Cart\Cart::taxIncluded($delivery->shipping, 21)),
             tax() { const s = this.shipping(); return this.productsTax + Math.round(s - s / 1.21); },
             zone() {
@@ -368,6 +368,7 @@
                                             PaymentMethod::Bizum => [__('Bizum'), __('Pago instantáneo desde la app de tu banco'), 'heroicon-o-qr-code'],
                                             PaymentMethod::Card => [__('Tarjeta de crédito o débito'), 'Visa · Mastercard · Maestro', 'heroicon-o-credit-card'],
                                             PaymentMethod::PayPal => [__('PayPal'), __('Paga con tu cuenta PayPal'), 'heroicon-o-wallet'],
+                                            PaymentMethod::BankTransfer => [__('Transferencia bancaria'), __('Te damos los datos del banco y preparamos el pedido al recibir el ingreso'), 'heroicon-o-banknotes'],
                                             PaymentMethod::PayInStore => [__('Pagar en la tienda al recoger'), __('Efectivo, tarjeta o Bizum en el mostrador de la tienda'), 'heroicon-o-building-storefront'],
                                         };
                                     @endphp
@@ -404,12 +405,43 @@
                             <h2 class="text-[22px] font-bold tracking-tight text-primary">{{ __('Resumen del pedido') }}</h2>
                             @svg('heroicon-o-receipt-percent', 'size-6 text-secondary')
                         </div>
+                        {{-- MKT-02: coupon code. Own forms (the summary sits outside the checkout form). --}}
+                        <div class="flex flex-col gap-1.5">
+                            @if ($couponCode && $pickup->applied?->discount->code === $couponCode)
+                                <div class="flex items-center justify-between gap-2 rounded-lg bg-success-container px-3 py-2 text-sm font-semibold text-on-success-fixed-variant">
+                                    <span class="flex items-center gap-1.5">@svg('heroicon-o-ticket', 'size-4') {{ $pickup->applied->label() }}</span>
+                                    <form method="post" action="{{ route('cart.coupon.remove') }}">
+                                        @csrf @method('DELETE')
+                                        <button type="submit" class="text-xs font-bold underline hover:no-underline">{{ __('Quitar') }}</button>
+                                    </form>
+                                </div>
+                            @else
+                                <form method="post" action="{{ route('cart.coupon') }}" class="flex items-stretch gap-2">
+                                    @csrf
+                                    <label for="coupon-code" class="sr-only">{{ __('Código de descuento') }}</label>
+                                    <input id="coupon-code" name="code" value="{{ old('code', $couponCode) }}" maxlength="40" autocomplete="off" placeholder="{{ __('Código de descuento') }}"
+                                           class="min-w-0 flex-1 rounded-xl border border-outline-variant bg-surface-container-low px-3.5 py-2.5 text-sm font-medium uppercase text-primary placeholder:normal-case placeholder:text-outline focus:border-secondary focus:bg-white focus:outline-none" @error('coupon') aria-invalid="true" @enderror>
+                                    <button type="submit" class="rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-primary-container">{{ __('Aplicar') }}</button>
+                                </form>
+                                @error('coupon') <p class="text-xs font-semibold text-error" role="alert">{{ $message }}</p> @enderror
+                            @endif
+                        </div>
                         @foreach (['pickup' => $pickup, 'delivery' => $delivery] as $key => $t)
                             <div x-show="fulfillment === '{{ $key }}'" @if ($key !== $fulfillment->value) x-cloak @endif class="flex flex-col gap-2.5 text-sm">
                                 <div class="flex items-center justify-between">
                                     <span class="text-on-surface-variant">{{ trans_choice('Subtotal (:count artículo)|Subtotal (:count artículos)', $t->itemCount) }}</span>
                                     <span class="font-semibold text-primary">{{ Money::format($t->subtotal) }}</span>
                                 </div>
+                                @if ($t->applied)
+                                    <div class="flex items-center justify-between text-success">
+                                        <span class="flex items-center gap-1">@svg('heroicon-o-ticket', 'size-4') {{ $t->applied->label() }}</span>
+                                        @if ($t->discount > 0)
+                                            <span class="font-bold">-{{ Money::format($t->discount) }}</span>
+                                        @else
+                                            <span class="text-xs font-bold">{{ $key === 'delivery' ? __('Envío gratis') : __('En envíos a domicilio') }}</span>
+                                        @endif
+                                    </div>
+                                @endif
                                 @if ($t->savings > 0)
                                     <div class="flex items-center justify-between text-success">
                                         <span class="flex items-center gap-1">@svg('heroicon-o-tag', 'size-4') {{ __('Ahorro en ofertas') }}</span>
@@ -468,7 +500,7 @@
                             @if ($store->address_line)
                                 <li class="flex items-center gap-2.5 rounded-lg bg-surface-container-low p-2 text-on-surface">@svg('heroicon-o-building-storefront', 'size-5 shrink-0 text-primary') <span><strong>{{ __('Garantía tienda física:') }}</strong> {{ $store->address_line }}</span></li>
                             @endif
-                            <li class="flex items-center gap-2.5 rounded-lg bg-surface-container-low p-2 text-on-surface">@svg('heroicon-o-arrow-path', 'size-5 shrink-0 text-success') <span>{!! __(':strong garantizada sin complicaciones', ['strong' => '<strong>'.e(__('30 días de devolución')).'</strong>']) !!}</span></li>
+                            <li class="flex items-center gap-2.5 rounded-lg bg-surface-container-low p-2 text-on-surface">@svg('heroicon-o-arrow-path', 'size-5 shrink-0 text-success') <span>{!! __(':strong garantizada sin complicaciones', ['strong' => '<strong>'.e(__('14 días de devolución')).'</strong>']) !!}</span></li>
                         </ul>
                     </div>
 

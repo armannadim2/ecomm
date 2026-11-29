@@ -30,6 +30,16 @@
             <div class="flex size-full items-center justify-center text-outline" aria-hidden="true">@svg('heroicon-o-photo', 'size-10')</div>
         @endif
 
+        {{-- STORE-06: heart (above the stretched card link). --}}
+        @include('store.partials.favourite-button', ['product' => $product, 'class' => 'absolute right-2.5 top-2.5 z-10'])
+
+        {{-- STORE-05: quick view (a normal link to the product without JavaScript). --}}
+        <a href="{{ $url }}" x-data x-on:click.prevent="$store.quick.show(@js(route('store.product.quick', $product->slug)), $el)"
+           class="absolute bottom-2.5 left-2.5 z-10 hidden items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-primary shadow-sm transition-colors hover:text-secondary group-hover:flex group-focus-within:flex max-sm:flex"
+           aria-label="{{ __('Vista rápida de :product', ['product' => $product->name]) }}">
+            @svg('heroicon-o-eye', 'size-4') {{ __('Vista rápida') }}
+        </a>
+
         @if ($available)
             <span class="absolute left-2.5 top-2.5 flex items-center gap-1 rounded-full border border-secondary/20 bg-white/95 px-2 py-0.5 text-[11px] font-bold text-secondary shadow-sm">
                 <span class="size-1.5 rounded-full bg-accent" aria-hidden="true"></span>{{ __('En stock BCN') }}

@@ -117,7 +117,8 @@ class CreateReturnRequest
                     'product_name' => $item->product_name,
                     'variant_name' => $item->variant_name,
                     'quantity' => $wanted,
-                    'unit_price_cents' => $item->unit_price_cents,
+                    // What the customer really paid per unit (a coupon or automatic discount is already taken off).
+                    'unit_price_cents' => $item->quantity > 0 ? (int) round($item->line_total_cents / $item->quantity) : $item->unit_price_cents,
                 ];
             }
 

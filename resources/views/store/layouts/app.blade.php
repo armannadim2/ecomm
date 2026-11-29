@@ -161,6 +161,14 @@
                         </span>
                     </a>
                 @endauth
+                {{-- STORE-06: favourites; the count comes from the browser (works on cached pages). --}}
+                <a href="{{ route('store.favourites') }}" x-data x-init="$store.fav.ensure(@js(route('favourites.ids')))"
+                   class="relative flex size-10 items-center justify-center rounded-full border border-outline-variant/60 bg-surface-container-low text-secondary transition-colors hover:bg-surface-container"
+                   aria-label="{{ __('Mis favoritos') }}">
+                    @svg('heroicon-o-heart', 'size-5')
+                    <span x-cloak x-show="$store.fav.count > 0" x-text="$store.fav.count" aria-hidden="true"
+                          class="absolute -right-1 -top-1 flex min-w-[18px] items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-bold leading-[18px] text-white"></span>
+                </a>
                 @if ($hasCart)
                     @php $cart = app(\App\Domain\Orders\Cart\Cart::class); $cartCount = $cart->count(); @endphp
                     @include('store.partials.mini-cart', ['cart' => $cart, 'cartCount' => $cartCount])
@@ -241,6 +249,8 @@
             </ul>
         </div>
 
+        @include('store.partials.newsletter-signup')
+
         <div class="mx-auto grid max-w-[1280px] grid-cols-2 gap-8 px-4 py-12 md:grid-cols-5 lg:px-12">
             <div class="col-span-2">
                 <p class="mb-4">@include('store.partials.logo', ['name' => $store->store_name, 'size' => 'sm'])</p>
@@ -314,6 +324,7 @@
         </div>
     </footer>
 
+    @include('store.partials.quick-view-modal')
     @include('store.partials.whatsapp-button')
     @include('store.partials.cookie-banner', ['analytics' => app(\App\Domain\Marketing\Settings\AnalyticsSettings::class)])
 </body>

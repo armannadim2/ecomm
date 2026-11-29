@@ -34,7 +34,7 @@ final class ApiScopes
             self::CATEGORIES_READ => 'Leer categorías y marcas',
             self::CATEGORIES_WRITE => 'Crear, editar y borrar categorías y marcas',
             self::ORDERS_READ => 'Leer pedidos',
-            self::ORDERS_WRITE => 'Cambiar el estado de los pedidos',
+            self::ORDERS_WRITE => 'Crear pedidos de otros canales y cambiar su estado',
             self::CUSTOMERS_READ => 'Leer clientes (datos personales: úsalo solo si hace falta)',
         ];
     }

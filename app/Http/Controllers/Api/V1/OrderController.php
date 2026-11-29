@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Orders\Actions\ChangeOrderStatus;
+use App\Domain\Orders\Actions\CreateOrderFromApi;
 use App\Domain\Orders\Enums\Fulfillment;
 use App\Domain\Orders\Enums\OrderStatus;
+use App\Domain\Orders\Enums\PaymentMethod;
 use App\Domain\Orders\Enums\PaymentStatus;
 use App\Domain\Orders\Models\Order;
 use App\Http\Resources\Api\V1\OrderResource;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
@@ -39,6 +42,45 @@ class OrderController extends ApiController
         $this->filterUpdatedSince($query, $request);
 
         return OrderResource::collection($query->paginate($this->perPage($request))->withQueryString());
+    }
+
+    /**
+     * API-07: create an order from another channel (marketplace, phone, POS). See docs/API.md «Create an order».
+     * 201 with the order; 200 with the same order when `external_ref` was already used by this client.
+     */
+    public function store(Request $request, CreateOrderFromApi $create): JsonResponse
+    {
+        $data = $request->validate([
+            'external_ref' => ['nullable', 'string', 'max:100'],
+            'channel' => ['nullable', 'string', 'max:60'],
+            'fulfillment' => ['required', Rule::enum(Fulfillment::class)],
+            'payment_method' => ['required', Rule::enum(PaymentMethod::class)],
+            'paid' => ['nullable', 'boolean'],
+            'notify_customer' => ['nullable', 'boolean'],
+            'note' => ['nullable', 'string', 'max:1000'],
+            'shipping_cents' => ['nullable', 'integer', 'min:0', 'max:100000'],
+            'customer' => ['required', 'array'],
+            'customer.first_name' => ['required', 'string', 'max:80'],
+            'customer.last_name' => ['required', 'string', 'max:120'],
+            'customer.email' => ['required', 'email:rfc', 'max:190'],
+            'customer.phone' => ['required', 'string', 'max:30'],
+            'customer.tax_id' => ['nullable', 'string', 'max:20'],
+            'shipping_address' => ['nullable', 'array'],
+            'shipping_address.line1' => ['nullable', 'string', 'max:190'],
+            'shipping_address.line2' => ['nullable', 'string', 'max:190'],
+            'shipping_address.postal_code' => ['nullable', 'string', 'max:10'],
+            'shipping_address.city' => ['nullable', 'string', 'max:120'],
+            'shipping_address.province' => ['nullable', 'string', 'max:120'],
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.sku' => ['required_without:items.*.variant_id', 'nullable', 'string', 'max:64'],
+            'items.*.variant_id' => ['required_without:items.*.sku', 'nullable', 'string'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000'],
+            'items.*.unit_price_cents' => ['nullable', 'integer', 'min:0', 'max:10000000'],
+        ]);
+
+        [$order, $created] = $create->handle($data, $request->user()->getKey());
+
+        return (new OrderResource($order->load(self::RELATIONS)))->response()->setStatusCode($created ? 201 : 200);
     }
 
     public function show(Order $order): OrderResource

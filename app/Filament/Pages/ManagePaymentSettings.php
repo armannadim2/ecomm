@@ -77,6 +77,26 @@ class ManagePaymentSettings extends SettingsPage
                         ->helperText('Crea un webhook en PayPal con la dirección de abajo y los eventos «Checkout order approved», «Payment capture completed» y «Payment capture denied».'),
                     Text::make('Dirección del webhook para PayPal: '.route('webhooks.paypal'))->columnSpanFull(),
                 ]),
+            Section::make('Transferencia bancaria')
+                ->description('El cliente hace el pedido, recibe estos datos por correo y tú marcas el pedido como pagado cuando veas el ingreso (botón «Marcar como pagado» en el pedido).')
+                ->columns(2)
+                ->schema([
+                    Toggle::make('bank_transfer_enabled')->label('Aceptar transferencia bancaria')->columnSpanFull()
+                        ->helperText($state($saved->bankTransferReady()).' · Hace falta el titular y el IBAN.'),
+                    TextInput::make('bank_account_holder')->label('Titular de la cuenta')->maxLength(120),
+                    TextInput::make('bank_name')->label('Banco (opcional)')->maxLength(80),
+                    TextInput::make('bank_iban')->label('IBAN')->maxLength(40)->columnSpanFull()
+                        ->dehydrateStateUsing(fn (?string $state) => filled($state) ? mb_strtoupper(preg_replace('/\s+/', ' ', trim($state))) : null)
+                        ->rule(fn () => function (string $attribute, $value, \Closure $fail) {
+                            $iban = str_replace(' ', '', (string) $value);
+                            if ($iban !== '' && ! preg_match('/^[A-Za-z]{2}\d{2}[A-Za-z0-9]{10,30}$/', $iban)) {
+                                $fail('El IBAN no tiene un formato válido (ejemplo: ES91 2100 0418 4502 0005 1332).');
+                            }
+                        }),
+                    TextInput::make('bank_transfer_days')->label('Días para recibir la transferencia')
+                        ->numeric()->integer()->minValue(1)->maxValue(30)->required()
+                        ->helperText('Pasado este plazo (más 15 minutos de margen) el pedido se cancela y el stock vuelve a la venta.'),
+                ]),
             Section::make('Reserva de stock')
                 ->schema([
                     TextInput::make('reservation_minutes')->label('Minutos que se guardan los productos mientras el cliente paga')

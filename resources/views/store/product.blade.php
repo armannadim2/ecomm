@@ -148,7 +148,10 @@
                                 @endif
                             </p>
                         @endif
-                        <h1 class="text-[24px] font-black leading-snug text-primary">{{ $product->name }}</h1>
+                        <div class="flex items-start justify-between gap-3">
+                            <h1 class="text-[24px] font-black leading-snug text-primary">{{ $product->name }}</h1>
+                            @include('store.partials.favourite-button', ['product' => $product, 'class' => 'relative z-10 shrink-0'])
+                        </div>
                         <p class="mt-1 text-body-sm text-outline" x-show="current?.sku">{{ __('Ref.') }} <span x-text="current?.sku">{{ $first['sku'] ?? '' }}</span></p>
                     </div>
 

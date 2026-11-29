@@ -33,6 +33,12 @@ it('rewrites and publishes the legal pages with the shop data filled in', functi
 });
 
 it('warns when the legal name or NIF are still missing', function () {
+    // A migration fills in the real company data; start from an empty setup.
+    $store = app(StoreSettings::class);
+    $store->legal_name = null;
+    $store->nif = null;
+    $store->save();
+
     artisan('legal:refresh', ['--force' => true])
         ->expectsOutputToContain('Falta el nombre legal o el NIF')
         ->assertSuccessful();

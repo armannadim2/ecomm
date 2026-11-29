@@ -76,6 +76,14 @@ class CatalogController extends Controller
         ]);
     }
 
+    /** Quick view (STORE-05): an HTML fragment for the modal on product cards. */
+    public function quickView(string $slug): View
+    {
+        $product = StorefrontProducts::query()->where('slug', $slug)->firstOrFail();
+
+        return view('store.partials.quick-view', ['product' => $product]);
+    }
+
     public function product(string $slug): View
     {
         $product = StorefrontProducts::query()

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Store;
 
 use App\Domain\Customers\Actions\RegisterCustomer;
+use App\Domain\Customers\Favourites;
 use App\Domain\Orders\Cart\Cart;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Store\LoginRequest;
@@ -33,6 +34,7 @@ class AuthController extends Controller
 
         Auth::guard('web')->login($customer);
         $request->session()->regenerate();
+        app(Favourites::class)->mergeSession($customer);
 
         return redirect()->route('verification.notice');
     }
@@ -50,6 +52,7 @@ class AuthController extends Controller
         $customer = Auth::guard('web')->user();
         $customer->forceFill(['last_login_at' => now()])->saveQuietly();
         app(Cart::class)->mergeSaved($customer);
+        app(Favourites::class)->mergeSession($customer);
 
         return redirect()->intended(route('account.dashboard'));
     }

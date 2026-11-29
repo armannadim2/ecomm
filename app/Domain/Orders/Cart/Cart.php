@@ -5,6 +5,8 @@ namespace App\Domain\Orders\Cart;
 use App\Domain\Catalog\Enums\ProductStatus;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Marketing\Enums\DiscountType;
+use App\Domain\Marketing\Models\Discount;
 use App\Domain\Orders\Enums\Fulfillment;
 use App\Domain\Orders\Enums\ShippingZone;
 use App\Domain\Orders\Settings\CheckoutSettings;
@@ -20,11 +22,16 @@ final class Cart
 {
     private const KEY = 'cart';
 
+    private const COUPON_KEY = 'coupon';
+
     /** Shipping is taxed at the general rate. */
     private const SHIPPING_TAX_RATE = 21;
 
     /** @var Collection<int, CartLine>|null */
     private ?Collection $lines = null;
+
+    /** Memo of appliedDiscount(): false = not worked out yet. */
+    private AppliedDiscount|null|false $applied = false;
 
     public function __construct(private readonly CheckoutSettings $settings) {}
 
@@ -124,6 +131,7 @@ final class Cart
 
     public function clear(): void
     {
+        $this->removeCoupon();
         $this->save([]);
     }
 
@@ -135,11 +143,15 @@ final class Cart
     {
         $lines = $this->lines();
         $subtotal = (int) $lines->sum(fn (CartLine $l) => $l->total());
+        $applied = $this->appliedDiscount();
         $zone = $fulfillment === Fulfillment::Delivery
             ? (ShippingZone::fromPostalCode($postalCode, $this->settings) ?? ShippingZone::Peninsula)
             : null;
-        $shipping = $zone ? $this->deliveryCost($zone, $subtotal) : 0;
-        $tax = (int) $lines->sum(fn (CartLine $l) => $l->tax()) + self::taxIncluded($shipping, self::SHIPPING_TAX_RATE);
+        $shipping = $zone && ! $applied?->freeShipping ? $this->deliveryCost($zone, $subtotal) : 0;
+        // IVA is taken from what the customer really pays: the discount is shared across the lines.
+        $shares = $this->allocateDiscount($applied?->amount ?? 0, $applied?->discount);
+        $productsTax = (int) $lines->values()->map(fn (CartLine $l, int $i) => self::taxIncluded($l->total() - $shares[$i], $l->taxRate()))->sum();
+        $tax = $productsTax + self::taxIncluded($shipping, self::SHIPPING_TAX_RATE);
         $threshold = $this->settings->free_delivery_threshold_cents;
 
         return new CartTotals(
@@ -150,7 +162,119 @@ final class Cart
             tax: $tax,
             missingForFreeDelivery: $this->settings->delivery_enabled && $threshold > 0 ? max(0, $threshold - $subtotal) : 0,
             zone: $zone,
+            discount: $applied?->amount ?? 0,
+            applied: $applied,
         );
+    }
+
+    /** Coupon code the customer typed (kept in the session). */
+    public function couponCode(): ?string
+    {
+        $code = session(self::COUPON_KEY);
+
+        return is_string($code) && $code !== '' ? $code : null;
+    }
+
+    /**
+     * Checks a coupon against the cart and keeps it for the checkout. `$email` (logged-in customer) enables
+     * the per-customer limit; the checkout checks it again with the e-mail typed there.
+     */
+    public function applyCoupon(string $code, ?string $email = null): Discount
+    {
+        $discount = Discount::findCoupon($code);
+        $subtotal = (int) $this->lines()->sum(fn (CartLine $l) => $l->total());
+
+        if (! $discount) {
+            throw new DomainRuleException(__('Ese código no existe. Revísalo e inténtalo de nuevo.'));
+        }
+
+        if ($message = $discount->problem($subtotal, $email, $this->eligibleSubtotal($discount))) {
+            throw new DomainRuleException($message);
+        }
+
+        session([self::COUPON_KEY => $discount->code]);
+        $this->applied = false;
+
+        return $discount;
+    }
+
+    public function removeCoupon(): void
+    {
+        session()->forget(self::COUPON_KEY);
+        $this->applied = false;
+    }
+
+    /**
+     * The one discount that applies: the coupon in the session or the best automatic discount, whichever
+     * is worth more (the coupon wins a tie). They are never added together.
+     */
+    public function appliedDiscount(): ?AppliedDiscount
+    {
+        if ($this->applied !== false) {
+            return $this->applied;
+        }
+
+        $subtotal = (int) $this->lines()->sum(fn (CartLine $l) => $l->total());
+        $candidates = collect();
+
+        if ($subtotal > 0) {
+            $coupon = ($code = $this->couponCode()) ? Discount::findCoupon($code) : null;
+            $customerEmail = auth('web')->user()?->email;
+
+            if ($coupon && $coupon->problem($subtotal, $customerEmail, $this->eligibleSubtotal($coupon)) === null) {
+                $candidates->push($coupon);
+            }
+
+            foreach (Discount::query()->live()->whereNull('code')->get() as $automatic) {
+                if ($automatic->problem($subtotal, $customerEmail, $this->eligibleSubtotal($automatic)) === null) {
+                    $candidates->push($automatic);
+                }
+            }
+        }
+
+        // Free shipping is worth the Peninsula delivery price when comparing.
+        $worth = fn (Discount $d): int => $d->type === DiscountType::FreeShipping ? $this->deliveryCost(ShippingZone::Peninsula, $subtotal) : $d->amountFor($this->eligibleSubtotal($d));
+        $best = $candidates->sortByDesc(fn (Discount $d) => sprintf('%012d-%d', $worth($d), $d->isAutomatic() ? 0 : 1))->first();
+
+        return $this->applied = $best
+            ? new AppliedDiscount($best, $best->amountFor($this->eligibleSubtotal($best)), $best->type === DiscountType::FreeShipping)
+            : null;
+    }
+
+    /**
+     * Shares a discount among the lines in proportion to their total (the last line takes the rounding).
+     *
+     * @return list<int> one amount per line, in line order
+     */
+    public function allocateDiscount(int $discount, ?Discount $scope = null): array
+    {
+        $lines = $this->lines()->values();
+        $eligible = $lines->map(fn (CartLine $l) => ! $scope || $scope->appliesTo($l->product));
+        $base = (int) $lines->filter(fn ($l, $i) => $eligible[$i])->sum(fn (CartLine $l) => $l->total());
+        $lastEligible = $eligible->keys()->filter(fn ($i) => $eligible[$i])->last();
+        $left = $discount;
+        $shares = [];
+
+        foreach ($lines as $i => $line) {
+            if (! $eligible[$i]) {
+                $shares[] = 0;
+
+                continue;
+            }
+
+            $share = $i === $lastEligible || $base === 0 ? $left : (int) round($discount * $line->total() / $base);
+            $share = max(0, min($share, $left, $line->total()));
+            $left -= $share;
+            $shares[] = $share;
+        }
+
+        return $shares;
+    }
+
+    /** Subtotal of the lines a discount applies to (the whole cart unless the discount is limited to some categories). */
+    public function eligibleSubtotal(Discount $discount): int
+    {
+        return (int) $this->lines()->filter(fn (CartLine $l) => $discount->appliesTo($l->product))->sum(fn (CartLine $l) => $l->total());
     }
 
     /** Delivery price for each zone with the current cart, for the checkout page. @return array<string, int> */
@@ -160,7 +284,7 @@ final class Cart
 
         return collect(ShippingZone::cases())
             ->reject(fn (ShippingZone $z) => $z === ShippingZone::Local && ! $this->settings->local_delivery_enabled)
-            ->mapWithKeys(fn (ShippingZone $z) => [$z->value => $this->deliveryCost($z, $subtotal)])
+            ->mapWithKeys(fn (ShippingZone $z) => [$z->value => $this->appliedDiscount()?->freeShipping ? 0 : $this->deliveryCost($z, $subtotal)])
             ->all();
     }
 
@@ -245,11 +369,15 @@ final class Cart
     {
         session([self::KEY => $stored]);
         $this->lines = null;
+        $this->applied = false;
 
         // Logged-in customers keep their cart on the account too.
         $customer = auth('web')->user();
         if ($customer instanceof Customer) {
-            $customer->forceFill(['saved_cart' => $stored === [] ? null : $stored])->saveQuietly();
+            // The time and language of the last change are what the abandoned-cart reminder (MAIL-03) goes by.
+            $customer->forceFill($stored === []
+                ? ['saved_cart' => null, 'saved_cart_at' => null, 'saved_cart_locale' => null]
+                : ['saved_cart' => $stored, 'saved_cart_at' => now(), 'saved_cart_locale' => app()->getLocale()])->saveQuietly();
         }
     }
 }

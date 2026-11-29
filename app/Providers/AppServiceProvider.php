@@ -18,15 +18,19 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Staff\Models\Staff;
 use App\Domain\Staff\Policies\ActivityPolicy;
 use App\Domain\Staff\Policies\RolePolicy;
+use App\Domain\Store\Settings\StoreSettings;
 use App\Domain\WhatsApp\Agent\AgentModel;
 use App\Domain\WhatsApp\Agent\ClaudeAgentModel;
 use App\Http\Middleware\PageCache;
 use App\Http\View\StoreLayoutComposer;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -55,6 +59,23 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(AgentModel::class, ClaudeAgentModel::class);
     }
 
+    /** MAIL-02: the verification and password-reset e-mails of customers use the shop's e-mail layout and language. */
+    private function configureCustomerMails(): void
+    {
+        VerifyEmail::toMailUsing(fn (object $notifiable, string $url) => (new MailMessage)
+            ->subject(__('Verifica tu correo en :store', ['store' => app(StoreSettings::class)->store_name]))
+            ->view('emails.auth.verify', ['url' => $url, 'customer' => $notifiable, 'store' => app(StoreSettings::class)]));
+
+        ResetPassword::toMailUsing(fn (object $notifiable, string $token) => (new MailMessage)
+            ->subject(__('Restablece tu contraseña de :store', ['store' => app(StoreSettings::class)->store_name]))
+            ->view('emails.auth.reset', [
+                'url' => route('password.reset', ['token' => $token, 'email' => $notifiable->getEmailForPasswordReset()]),
+                'customer' => $notifiable,
+                'store' => app(StoreSettings::class),
+                'minutes' => (int) config('auth.passwords.'.config('auth.defaults.passwords').'.expire', 60),
+            ]));
+    }
+
     public function boot(): void
     {
         $this->configureSafety();
@@ -62,6 +83,7 @@ class AppServiceProvider extends ServiceProvider
         $this->configureAuditing();
         $this->configureStorefront();
         $this->configureApi();
+        $this->configureCustomerMails();
 
         // Uploaded photos lose their EXIF data (GPS, phone model) before thumbnails are made.
         Event::listen(MediaHasBeenAddedEvent::class, StripImageMetadata::class);

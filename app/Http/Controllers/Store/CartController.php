@@ -44,12 +44,13 @@ class CartController extends Controller
         return view('store.cart', [
             'checkoutToken' => $request->session()->get('checkout_token'),
             'deliveryQuotes' => $cart->deliveryQuotes(),
-            'deliveryAvailable' => $settings->delivery_enabled && $payments->anyOnlineReady(),
+            'deliveryAvailable' => $settings->delivery_enabled && $payments->anyPrepaidReady(),
             'lines' => $lines,
             'totals' => [
                 'pickup' => $cart->totals(Fulfillment::Pickup),
                 'delivery' => $cart->totals(Fulfillment::Delivery),
             ],
+            'couponCode' => $cart->couponCode(),
             'fulfillment' => $fulfillment,
             'settings' => $settings,
             'paymentMethods' => PaymentMethod::cases(),
@@ -122,6 +123,35 @@ class CartController extends Controller
         $cart->update($variant, (int) $data['quantity']);
 
         return redirect()->route('cart.show');
+    }
+
+    /** MKT-02: the customer types a coupon code in the order summary. */
+    public function applyCoupon(Request $request, Cart $cart): RedirectResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'max:40']], [], ['code' => __('código')]);
+
+        try {
+            $discount = $cart->applyCoupon($data['code'], $request->user('web')?->email);
+        } catch (DomainRuleException $e) {
+            return redirect()->route('cart.show')->withErrors(['coupon' => $e->getMessage()])->withInput($request->only('code'));
+        }
+
+        // Automatic discounts and coupons are never added together: tell the customer which one counts.
+        $applied = $cart->appliedDiscount();
+
+        return redirect()->route('cart.show')->with(
+            'status',
+            $applied?->discount->is($discount)
+                ? __('Código :code aplicado.', ['code' => $discount->code])
+                : __('El código :code no se suma al descuento que ya tienes, que es mayor. Se aplica «:name».', ['code' => $discount->code, 'name' => $applied?->discount->name]),
+        );
+    }
+
+    public function removeCoupon(Cart $cart): RedirectResponse
+    {
+        $cart->removeCoupon();
+
+        return redirect()->route('cart.show')->with('status', __('Código eliminado.'));
     }
 
     public function remove(Cart $cart, string $variant): RedirectResponse

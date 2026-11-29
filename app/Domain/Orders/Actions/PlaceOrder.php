@@ -5,6 +5,7 @@ namespace App\Domain\Orders\Actions;
 use App\Domain\Catalog\Actions\AdjustStock;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Marketing\Models\Discount;
 use App\Domain\Orders\Cart\Cart;
 use App\Domain\Orders\Cart\CartLine;
 use App\Domain\Orders\Enums\Fulfillment;
@@ -99,12 +100,15 @@ class PlaceOrder
         $this->reserveStock($lines);
         $totals = $this->cart->totals($fulfillment, $data['ship_postal_code'] ?? null);
         $delivery = $fulfillment === Fulfillment::Delivery;
+        $discount = $totals->applied?->discount;
+        $this->claimDiscount($discount, $totals->subtotal, (string) $data['email']);
+        $shares = $this->cart->allocateDiscount($totals->discount, $discount);
 
         $order = Order::query()->create([
             'number' => 'tmp-'.Str::ulid(),
             'idempotency_key' => $key,
             'customer_id' => $customer?->id,
-            'status' => $payment->isOnline() ? OrderStatus::PendingPayment : OrderStatus::Confirmed,
+            'status' => $payment->isPrepaid() ? OrderStatus::PendingPayment : OrderStatus::Confirmed,
             'fulfillment' => $fulfillment,
             'payment_method' => $payment,
             'payment_status' => PaymentStatus::Pending,
@@ -125,17 +129,25 @@ class PlaceOrder
             'total_cents' => $totals->total(),
             'tax_cents' => $totals->tax,
             'savings_cents' => $totals->savings,
+            'discount_id' => $discount?->id,
+            'coupon_code' => $discount?->code,
+            'discount_name' => $discount?->name,
+            'discount_cents' => $totals->discount,
             'locale' => app()->getLocale(),
             'marketing_opt_in' => (bool) ($data['marketing'] ?? false),
             'customer_note' => $data['customer_note'] ?? null,
             'placed_at' => now(),
             'terms_accepted_at' => ! empty($data['accept_terms']) ? now() : null,
-            'payment_expires_at' => $payment->isOnline() ? now()->addMinutes(max(5, $this->payments->reservation_minutes)) : null,
+            'payment_expires_at' => match (true) {
+                $payment->isOnline() => now()->addMinutes(max(5, $this->payments->reservation_minutes)),
+                $payment === PaymentMethod::BankTransfer => now()->addDays(max(1, $this->payments->bank_transfer_days)),
+                default => null,
+            },
         ]);
 
         $order->update(['number' => sprintf('%s-%s-%05d', self::NUMBER_PREFIX, now()->year, $order->id)]);
 
-        foreach ($lines as $line) {
+        foreach ($lines->values() as $i => $line) {
             /** @var CartLine $line */
             $order->items()->create([
                 'product_id' => $line->product->id,
@@ -147,7 +159,8 @@ class PlaceOrder
                 'compare_at_price_cents' => $line->compareAt(),
                 'quantity' => $line->quantity,
                 'tax_rate' => $line->taxRate(),
-                'line_total_cents' => $line->total(),
+                'line_total_cents' => $line->total() - $shares[$i],
+                'discount_cents' => $shares[$i],
             ]);
 
             if ($line->variant->track_stock) {
@@ -158,11 +171,30 @@ class PlaceOrder
         return $order;
     }
 
+    /**
+     * Counts the use of the discount under a row lock, so a coupon limited to 100 uses is never used 101 times.
+     * Checks the rules again with the e-mail typed at checkout (per-customer limit).
+     */
+    private function claimDiscount(?Discount $discount, int $subtotal, string $email): void
+    {
+        if (! $discount) {
+            return;
+        }
+
+        $locked = Discount::query()->lockForUpdate()->find($discount->id);
+
+        if (! $locked || ($message = $locked->problem($subtotal, $email, $this->cart->eligibleSubtotal($locked)))) {
+            throw new DomainRuleException($message ?? __('Este código no está disponible.'));
+        }
+
+        $locked->increment('times_used');
+    }
+
     private function guardOptions(Fulfillment $fulfillment, PaymentMethod $payment): void
     {
         // Home delivery is paid online, so it needs at least one gateway switched on.
         if ($fulfillment === Fulfillment::Pickup && ! $this->settings->pickup_enabled
-            || $fulfillment === Fulfillment::Delivery && (! $this->settings->delivery_enabled || ! $this->payments->anyOnlineReady())) {
+            || $fulfillment === Fulfillment::Delivery && (! $this->settings->delivery_enabled || ! $this->payments->anyPrepaidReady())) {
             throw new DomainRuleException(__('Esta forma de entrega no está disponible.'));
         }
 

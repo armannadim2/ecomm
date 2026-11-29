@@ -10,6 +10,7 @@
     use App\Support\Money;
     $pickup = $order->fulfillment === Fulfillment::Pickup;
     $paid = $order->payment_status === PaymentStatus::Paid;
+    $awaitingTransfer = ! $paid && $order->payment_method === \App\Domain\Orders\Enums\PaymentMethod::BankTransfer;
     $catalogue = $order->subtotal_cents + $order->savings_cents;
 @endphp
 
@@ -29,13 +30,15 @@
                         <td style="font-size:18px;line-height:24px;font-weight:600;color:#1d3557;">{{ __('¡Hola, :name!', ['name' => $order->first_name]) }} &#128075;</td>
                         <td align="right">
                             <span style="display:inline-block;padding:4px 12px;border-radius:999px;background:#d1fae5;color:#065f46;font-size:11px;font-weight:700;">
-                                &#10004; {{ $paid ? __('Pago confirmado (:method)', ['method' => __($order->payment_method->getLabel())]) : __('Pedido confirmado') }}
+                                &#10004; {{ $paid ? __('Pago confirmado (:method)', ['method' => __($order->payment_method->getLabel())]) : ($awaitingTransfer ? __('Pendiente de transferencia') : __('Pedido confirmado')) }}
                             </span>
                         </td>
                     </tr>
                 </table>
                 <p style="margin:12px 0 0;font-size:16px;line-height:24px;color:#1d3557;">
-                    @if ($pickup)
+                    @if ($awaitingTransfer)
+                        {!! __('Muchas gracias por tu pedido de <strong>:total</strong>. Lo tenemos reservado: haz la transferencia con los datos de abajo y lo prepararemos en cuanto llegue el ingreso.', ['total' => e(Money::format($order->total_cents))]) !!}
+                    @elseif ($pickup)
                         {!! __('Muchas gracias por confiar en el comercio de tu barrio. Hemos recibido tu pedido por <strong>:total</strong> y ya lo estamos preparando en la tienda.', ['total' => e(Money::format($order->total_cents))]) !!}
                     @else
                         {!! __('Muchas gracias por confiar en el comercio de tu barrio. Hemos recibido tu pedido por <strong>:total</strong> y lo prepararemos para enviarlo a tu dirección.', ['total' => e(Money::format($order->total_cents))]) !!}
@@ -58,6 +61,10 @@
             </td>
         </tr>
     </table>
+
+    @if ($awaitingTransfer)
+        @include('emails.orders.partials.bank-transfer')
+    @endif
 
     @if ($pickup)
         @include('emails.orders.partials.pickup-pass', ['title' => __('Pase de recogida exprés en tienda')])
@@ -99,6 +106,9 @@
                         <tr style="color:#c4431c;"><td>{{ __('Descuentos') }}</td><td align="right">-{{ Money::format($order->savings_cents) }}</td></tr>
                     @else
                         <tr><td>{{ __('Subtotal') }}</td><td align="right">{{ Money::format($order->subtotal_cents) }}</td></tr>
+                    @endif
+                    @if ($order->discount_name || $order->coupon_code)
+                        <tr style="color:#c4431c;"><td>{{ $order->coupon_code ? __('Cupón :code', ['code' => $order->coupon_code]) : $order->discount_name }}</td><td align="right">{{ $order->discount_cents > 0 ? '-'.Money::format($order->discount_cents) : __('Envío gratis') }}</td></tr>
                     @endif
                     <tr>
                         <td>{{ $pickup ? __('Recogida en tienda') : __('Envío') }}</td>

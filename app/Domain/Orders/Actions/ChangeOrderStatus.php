@@ -3,6 +3,7 @@
 namespace App\Domain\Orders\Actions;
 
 use App\Domain\Catalog\Actions\AdjustStock;
+use App\Domain\Marketing\Models\Discount;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Enums\PaymentMethod;
 use App\Domain\Orders\Enums\PaymentStatus;
@@ -66,6 +67,11 @@ class ChangeOrderStatus
             if ($to === OrderStatus::Cancelled) {
                 $order->payments()->where('status', PaymentAttemptStatus::Pending)->update(['status' => PaymentAttemptStatus::Expired]);
                 $changes['payment_expires_at'] = null;
+
+                // The coupon use is given back, so a limited coupon is not lost to a cancelled order.
+                if ($order->discount_id) {
+                    Discount::query()->whereKey($order->discount_id)->where('times_used', '>', 0)->decrement('times_used');
+                }
 
                 foreach ($order->items()->with('variant')->get() as $item) {
                     if ($item->variant && $item->variant->track_stock) {

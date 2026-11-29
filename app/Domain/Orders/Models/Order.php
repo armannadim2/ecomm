@@ -33,6 +33,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
     'ship_line1', 'ship_line2', 'ship_postal_code', 'ship_city', 'ship_province',
     'carrier', 'tracking_number', 'tracking_url', 'shipping_zone',
     'subtotal_cents', 'shipping_cents', 'total_cents', 'tax_cents', 'savings_cents', 'refunded_cents',
+    'discount_id', 'coupon_code', 'discount_name', 'discount_cents',
     'locale', 'marketing_opt_in', 'customer_note', 'staff_note',
     'placed_at', 'terms_accepted_at', 'paid_at', 'payment_expires_at', 'ready_at', 'completed_at', 'cancelled_at', 'cancel_reason',
 ])]
@@ -64,6 +65,7 @@ class Order extends Model
             'total_cents' => 'integer',
             'tax_cents' => 'integer',
             'savings_cents' => 'integer',
+            'discount_cents' => 'integer',
             'refunded_cents' => 'integer',
             'placed_at' => 'datetime',
             'terms_accepted_at' => 'datetime',
@@ -103,6 +105,14 @@ class Order extends Model
     public function refundableCents(): int
     {
         return $this->payment_status->isPaid() ? max(0, $this->total_cents - $this->refunded_cents) : 0;
+    }
+
+    /** Bank transfer placed and not yet marked as paid by staff. */
+    public function isAwaitingTransfer(): bool
+    {
+        return $this->status === OrderStatus::PendingPayment
+            && $this->payment_method === PaymentMethod::BankTransfer
+            && ! $this->payment_status->isPaid();
     }
 
     public function isAwaitingOnlinePayment(): bool

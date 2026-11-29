@@ -78,6 +78,9 @@ class OrderResource extends Resource
                     ]),
                     Section::make('Importes')->columns(4)->schema([
                         TextEntry::make('subtotal_cents')->label('Subtotal')->formatStateUsing(fn ($state) => Money::format($state)),
+                        TextEntry::make('discount_cents')->label('Descuento')
+                            ->formatStateUsing(fn ($state, Order $record) => ($record->coupon_code ? 'Cupón '.$record->coupon_code : $record->discount_name).($state ? ' · -'.Money::format($state) : ' · envío gratis'))
+                            ->color('success')->visible(fn (Order $record) => $record->coupon_code || $record->discount_name),
                         TextEntry::make('shipping_cents')->label('Envío')->formatStateUsing(fn ($state) => $state ? Money::format($state) : 'Gratis'),
                         TextEntry::make('tax_cents')->label('IVA incluido')->formatStateUsing(fn ($state) => Money::format($state)),
                         TextEntry::make('total_cents')->label('Total')->formatStateUsing(fn ($state) => Money::format($state))->weight('bold')->size('lg'),

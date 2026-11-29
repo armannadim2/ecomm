@@ -9,7 +9,9 @@ use App\Domain\Catalog\VariantCombinations;
 use App\Domain\Shared\Exceptions\DomainRuleException;
 use App\Filament\Support\MoneyInput;
 use App\Support\Money;
+use Closure;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
@@ -24,6 +26,7 @@ use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Str;
@@ -187,10 +190,37 @@ class ProductForm
                                 ->unique(ProductVariant::class, 'sku', ignoreRecord: true),
                             MoneyInput::make('price_cents')
                                 ->label('Precio de venta (IVA incluido)')
-                                ->required(),
+                                ->required()
+                                // While a scheduled sale runs, the sale price field is the one to change.
+                                ->disabled(fn (?ProductVariant $record) => $record?->sale_original_price_cents !== null)
+                                ->dehydrated(fn (?ProductVariant $record) => $record?->sale_original_price_cents === null)
+                                ->helperText(fn (?ProductVariant $record) => $record?->sale_original_price_cents !== null
+                                    ? 'Oferta en curso (precio normal: '.Money::format($record->sale_original_price_cents).'). Para cambiarlo, usa «Precio de oferta».'
+                                    : null),
                             MoneyInput::make('compare_at_price_cents')
                                 ->label('Precio anterior (opcional)')
+                                ->disabled(fn (?ProductVariant $record) => $record?->sale_original_price_cents !== null)
+                                ->dehydrated(fn (?ProductVariant $record) => $record?->sale_original_price_cents === null)
                                 ->helperText('Se muestra tachado para indicar una oferta.'),
+                            Fieldset::make('Oferta programada (opcional)')
+                                ->columnSpanFull()
+                                ->columns(['default' => 1, 'md' => 3])
+                                ->schema([
+                                    MoneyInput::make('sale_price_cents')
+                                        ->label('Precio de oferta')
+                                        ->helperText('Tiene que ser menor que el precio de venta. Vacío = sin oferta.')
+                                        ->rules([fn (Get $get, ?ProductVariant $record) => function (string $attribute, mixed $value, Closure $fail) use ($get, $record): void {
+                                            // While the sale runs, the normal price is the remembered original.
+                                            $normal = $record?->sale_original_price_cents ?? Money::toCents($get('price_cents'));
+                                            if (filled($value) && $normal !== null && Money::toCents($value) >= $normal) {
+                                                $fail('El precio de oferta tiene que ser menor que el precio de venta.');
+                                            }
+                                        }]),
+                                    DateTimePicker::make('sale_starts_at')->label('Empieza')->seconds(false)->native(false)
+                                        ->helperText('Vacío = en cuanto lo guardes.'),
+                                    DateTimePicker::make('sale_ends_at')->label('Termina')->seconds(false)->native(false)->after('sale_starts_at')
+                                        ->helperText('Al terminar vuelve el precio normal solo. Vacío = sin fecha final.'),
+                                ]),
                             TextInput::make('stock')
                                 ->label('Stock')
                                 ->integer()

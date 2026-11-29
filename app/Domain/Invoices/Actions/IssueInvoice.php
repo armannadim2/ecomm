@@ -9,6 +9,7 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Models\OrderItem;
 use App\Domain\Payments\Models\PaymentRefund;
 use App\Domain\Store\Settings\StoreSettings;
+use App\Support\Money;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,7 +35,8 @@ class IssueInvoice
         $order->loadMissing('items');
 
         $lines = $order->items->map(fn (OrderItem $item) => [
-            'description' => trim($item->product_name.($item->variant_name ? ' — '.$item->variant_name : '')),
+            'description' => trim($item->product_name.($item->variant_name ? ' — '.$item->variant_name : ''))
+                .($item->discount_cents > 0 ? ' (descuento '.Money::format($item->discount_cents).')' : ''),
             'sku' => $item->sku,
             'quantity' => $item->quantity,
             'unit_price_cents' => $item->unit_price_cents,

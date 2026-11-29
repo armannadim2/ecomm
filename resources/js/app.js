@@ -7,9 +7,13 @@ import Alpine from 'alpinejs';
 import './campaign-effects';
 import cookieConsent from './cookie-consent';
 import { addToCart, cartStore, miniCart } from './cart';
+import { favouritesStore } from './favourites';
+import { quickViewStore } from './quickview';
 
 window.Alpine = Alpine;
 cartStore(Alpine);
+favouritesStore(Alpine);
+quickViewStore(Alpine);
 Alpine.data('cookieConsent', cookieConsent);
 Alpine.data('miniCart', miniCart);
 Alpine.data('addToCart', addToCart);

@@ -284,3 +284,105 @@ it('switches a webhook off after too many failures in a row', function () {
         ->toThrow(RuntimeException::class);
     expect($webhook->fresh()->is_active)->toBeFalse();
 });
+
+// API-07: orders created through the API
+
+function apiOrderPayload(Product $product, array $overrides = []): array
+{
+    return $overrides + [
+        'external_ref' => 'AMZ-1001', 'channel' => 'Marketplace', 'fulfillment' => 'pickup',
+        'payment_method' => 'pay_in_store', 'paid' => true,
+        'customer' => ['first_name' => 'Marta', 'last_name' => 'Puig', 'email' => 'Marta@Example.test', 'phone' => '612345678'],
+        'items' => [['sku' => $product->variants->first()->sku, 'quantity' => 2]],
+    ];
+}
+
+it('creates an order from another channel, takes the stock and issues the invoice when it is paid', function () {
+    Mail::fake();
+    apiAs();
+    $product = apiProduct(stock: 10, sku: 'TM-0001');
+
+    $response = postJson('/api/v1/orders', apiOrderPayload($product))->assertCreated()
+        ->assertJsonPath('data.status', 'confirmed')
+        ->assertJsonPath('data.payment_status', 'paid')
+        ->assertJsonPath('data.totals.total_cents', 3000);
+
+    $order = Order::query()->where('number', $response->json('data.number'))->sole();
+    expect($order->email)->toBe('marta@example.test')
+        ->and($order->staff_note)->toContain('Marketplace')
+        ->and($order->tax_cents)->toBe(521)
+        ->and($product->variants()->first()->stock)->toBe(8)
+        ->and($order->invoices()->count())->toBe(1);
+    Mail::assertNothingQueued(); // the other system tells the customer, unless notify_customer is true
+});
+
+it('returns the same order for the same external_ref and never takes the stock twice', function () {
+    apiAs();
+    $product = apiProduct(stock: 10);
+
+    $first = postJson('/api/v1/orders', apiOrderPayload($product))->assertCreated();
+    $again = postJson('/api/v1/orders', apiOrderPayload($product))->assertOk();
+
+    expect($again->json('data.number'))->toBe($first->json('data.number'))
+        ->and(Order::query()->count())->toBe(1)
+        ->and($product->variants()->first()->stock)->toBe(8);
+});
+
+it('uses the prices the other system sends and the delivery cost it charged', function () {
+    apiAs();
+    $product = apiProduct();
+
+    postJson('/api/v1/orders', apiOrderPayload($product, [
+        'fulfillment' => 'delivery', 'shipping_cents' => 495,
+        'shipping_address' => ['line1' => 'Carrer Gran 1', 'postal_code' => '08901', 'city' => "L'Hospitalet"],
+        'items' => [['variant_id' => $product->variants->first()->ulid, 'quantity' => 1, 'unit_price_cents' => 1200]],
+    ]))->assertCreated()->assertJsonPath('data.totals.total_cents', 1695);
+});
+
+it('keeps a bank-transfer order unpaid until staff mark it, with stock reserved', function () {
+    apiAs();
+    $product = apiProduct(stock: 5);
+
+    postJson('/api/v1/orders', apiOrderPayload($product, ['payment_method' => 'bank_transfer', 'paid' => false]))
+        ->assertCreated()->assertJsonPath('data.status', 'pending_payment')->assertJsonPath('data.payment_status', 'pending');
+
+    expect($product->variants()->first()->stock)->toBe(3);
+});
+
+it('refuses online payment methods, missing stock, unknown SKUs and incomplete delivery data', function () {
+    apiAs();
+    $product = apiProduct(stock: 1);
+
+    postJson('/api/v1/orders', apiOrderPayload($product, ['payment_method' => 'card']))->assertUnprocessable();
+    postJson('/api/v1/orders', apiOrderPayload($product))->assertUnprocessable(); // 2 wanted, 1 left
+    postJson('/api/v1/orders', apiOrderPayload($product, ['items' => [['sku' => 'NO-EXISTE', 'quantity' => 1]]]))->assertUnprocessable();
+    postJson('/api/v1/orders', apiOrderPayload($product, ['fulfillment' => 'delivery', 'items' => [['sku' => 'TM-0001', 'quantity' => 1]]]))->assertUnprocessable();
+    postJson('/api/v1/orders', ['items' => []])->assertUnprocessable();
+
+    expect(Order::query()->count())->toBe(0)->and($product->variants()->first()->stock)->toBe(1);
+});
+
+it('needs the orders:write scope to create orders', function () {
+    apiAs([ApiScopes::ORDERS_READ]);
+
+    postJson('/api/v1/orders', ['items' => []])->assertForbidden();
+});
+
+// API-08: OpenAPI file
+
+it('publishes the OpenAPI file and documents every route of the v1 API', function () {
+    $yaml = file_get_contents(resource_path('openapi/v1.yaml'));
+    getJson('/api/v1/openapi.yaml')->assertOk()->assertHeader('Content-Type', 'application/yaml');
+    expect($yaml)->toStartWith('openapi: 3.0.3');
+
+    preg_match_all('/^  (\/[^\s:]*):\s*$/m', $yaml, $m);
+    $documented = collect($m[1])->map(fn ($p) => preg_replace('/\{[^}]+\}/', '{}', $p))->unique()->sort()->values();
+
+    $routes = collect(app('router')->getRoutes()->getRoutes())
+        ->filter(fn ($r) => str_starts_with($r->uri(), 'api/v1') && $r->uri() !== 'api/v1/openapi.yaml')
+        ->map(fn ($r) => preg_replace('/\{[^}]+\}/', '{}', '/'.ltrim(substr($r->uri(), strlen('api/v1')), '/')))
+        ->map(fn ($p) => $p === '/' ? '/' : rtrim($p, '/'))
+        ->unique()->sort()->values();
+
+    expect($documented->all())->toBe($routes->all());
+});

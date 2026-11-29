@@ -391,9 +391,9 @@ final class DefaultContent
         return [
             'announcement' => [
                 'text' => [
-                    'es' => 'Visita nuestra tienda física en Gràcia (Barcelona) o compra online',
-                    'ca' => 'Visita la nostra botiga física a Gràcia (Barcelona) o compra en línia',
-                    'en' => 'Visit our shop in Gràcia (Barcelona) or shop online',
+                    'es' => 'Visita nuestra tienda física en Barcelona o compra online',
+                    'ca' => 'Visita la nostra botiga física a Barcelona o compra en línia',
+                    'en' => 'Visit our shop in Barcelona or shop online',
                 ],
                 'extra' => [
                     'es' => 'Envío gratis en Barcelona > 25€ • Código:',
@@ -529,9 +529,9 @@ final class DefaultContent
                         'links' => [
                             [
                                 'label' => [
-                                    'es' => 'Cómo llegar a Gràcia',
-                                    'ca' => 'Com arribar a Gràcia',
-                                    'en' => 'How to get to Gràcia',
+                                    'es' => 'Cómo llegar a la tienda',
+                                    'ca' => 'Com arribar a la botiga',
+                                    'en' => 'How to get to the shop',
                                 ],
                                 'url' => '[mapa]',
                             ],

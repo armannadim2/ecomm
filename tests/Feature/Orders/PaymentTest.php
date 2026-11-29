@@ -480,3 +480,125 @@ it('refuses switching for strangers, paid or expired orders and unavailable meth
     post($url, ['payment_method' => 'bizum'])->assertRedirect()->assertSessionHas('payment_error');
     expect($order->fresh()->payment_method)->toBe(PaymentMethod::Card);
 });
+
+// PAY-04: bank transfer
+
+function enableBankTransfer(): void
+{
+    $p = app(PaymentSettings::class);
+    $p->bank_transfer_enabled = true;
+    $p->bank_iban = 'ES91 2100 0418 4502 0005 1332';
+    $p->bank_account_holder = 'Tot i Més SL';
+    $p->bank_transfer_days = 5;
+    $p->save();
+}
+
+it('hides bank transfer until the IBAN and holder are saved', function () {
+    // A migration fills in the shop's real IBAN; start from an empty setup.
+    $p = app(PaymentSettings::class);
+    $p->bank_transfer_enabled = false;
+    $p->bank_iban = null;
+    $p->bank_account_holder = null;
+    $p->save();
+
+    expect(PaymentMethod::BankTransfer->isAvailable())->toBeFalse();
+
+    post('/cesta', ['variant' => cartProduct()->variants->first()->ulid]);
+    post('/cesta/confirmar', pickupCheckout(['payment_method' => 'bank_transfer']))->assertSessionHasErrors('checkout');
+    expect(Order::query()->count())->toBe(0);
+
+    enableBankTransfer();
+    expect(PaymentMethod::BankTransfer->isAvailable())->toBeTrue();
+});
+
+it('places a transfer order unpaid with the stock reserved and sends the bank details', function () {
+    enableBankTransfer();
+    $variant = cartProduct(2000, stock: 5)->variants->first();
+    post('/cesta', ['variant' => $variant->ulid]);
+    post('/cesta/confirmar', deliveryCheckout(['payment_method' => 'bank_transfer']))->assertRedirect();
+
+    $order = Order::query()->sole();
+    expect($order->status)->toBe(OrderStatus::PendingPayment)
+        ->and($order->payment_status)->toBe(PaymentStatus::Pending)
+        ->and($order->payment_expires_at->isFuture())->toBeTrue()
+        ->and($order->payment_expires_at->diffInDays(now(), true))->toBeGreaterThan(4)
+        ->and($variant->fresh()->stock)->toBe(4)
+        ->and(Payment::query()->count())->toBe(0);
+    Mail::assertQueued(OrderPlaced::class, fn (OrderPlaced $m) => str_contains($m->render(), 'ES91 2100 0418 4502 0005 1332') && str_contains($m->render(), $order->number));
+
+    // The customer sees the IBAN and no "pay now" button on the order page.
+    get(URL::signedRoute('order.show', $order))->assertOk()->assertSee('ES91 2100 0418 4502 0005 1332')->assertDontSee('Pagar ahora');
+});
+
+it('lets staff mark a transfer as paid: confirms the order, issues the invoice and e-mails the receipt', function () {
+    enableBankTransfer();
+    Filament::setCurrentPanel('admin');
+    post('/cesta', ['variant' => cartProduct()->variants->first()->ulid]);
+    post('/cesta/confirmar', pickupCheckout(['payment_method' => 'bank_transfer']));
+    $order = Order::query()->sole();
+    Mail::fake();
+
+    actingAs(staffWithRole('Atención al cliente'), Staff::GUARD);
+    Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])->assertActionHidden('markTransferPaid');
+
+    actingAs(staffWithRole('Pedidos'), Staff::GUARD);
+    Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+        ->assertActionVisible('markTransferPaid')
+        ->callAction('markTransferPaid')
+        ->assertNotified();
+
+    $order->refresh();
+    expect($order->status)->toBe(OrderStatus::Confirmed)
+        ->and($order->payment_status)->toBe(PaymentStatus::Paid)
+        ->and($order->payment_expires_at)->toBeNull()
+        ->and(Invoice::query()->where('order_id', $order->id)->count())->toBe(1);
+    Mail::assertQueued(OrderPlaced::class);
+
+    Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])->assertActionHidden('markTransferPaid');
+});
+
+it('cancels an unpaid transfer order after its period and puts the stock back', function () {
+    enableBankTransfer();
+    $variant = cartProduct(2000, stock: 5)->variants->first();
+    post('/cesta', ['variant' => $variant->ulid]);
+    post('/cesta/confirmar', pickupCheckout(['payment_method' => 'bank_transfer']));
+    $order = Order::query()->sole();
+
+    $order->update(['payment_expires_at' => now()->subDay()]);
+    app(ReconcilePayments::class)->handle();
+
+    expect($order->fresh()->status)->toBe(OrderStatus::Cancelled)->and($variant->fresh()->stock)->toBe(5);
+});
+
+it('lets a customer switch an unpaid card order to bank transfer', function () {
+    enableBankTransfer();
+    $order = onlineOrder();
+    Mail::fake();
+
+    post(URL::temporarySignedRoute('payment.method', now()->addHour(), $order), ['payment_method' => 'bank_transfer'])->assertRedirect();
+
+    $order->refresh();
+    expect($order->payment_method)->toBe(PaymentMethod::BankTransfer)
+        ->and($order->status)->toBe(OrderStatus::PendingPayment)
+        ->and($order->payment_expires_at->diffInDays(now(), true))->toBeGreaterThan(4);
+    Mail::assertQueued(OrderPlaced::class);
+});
+
+it('saves the bank details from the admin page and rejects a malformed IBAN', function () {
+    Filament::setCurrentPanel('admin');
+    actingAs(staffWithRole('Gerente'), Staff::GUARD);
+    session([ConfirmPassword::SESSION_KEY => now()->getTimestamp()]);
+
+    Livewire::test(ManagePaymentSettings::class)
+        ->fillForm(['bank_transfer_enabled' => true, 'bank_account_holder' => 'Tot i Més SL', 'bank_iban' => 'no-es-un-iban'])
+        ->call('save')
+        ->assertHasFormErrors(['bank_iban']);
+
+    Livewire::test(ManagePaymentSettings::class)
+        ->fillForm(['bank_transfer_enabled' => true, 'bank_account_holder' => 'Tot i Més SL', 'bank_iban' => 'es91 2100 0418 4502 0005 1332'])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect(app(PaymentSettings::class)->bank_iban)->toBe('ES91 2100 0418 4502 0005 1332')
+        ->and(app(PaymentSettings::class)->bankTransferReady())->toBeTrue();
+});

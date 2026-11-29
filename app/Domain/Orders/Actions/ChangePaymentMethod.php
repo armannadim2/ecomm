@@ -10,6 +10,7 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Settings\CheckoutSettings;
 use App\Domain\Orders\StaffNotifier;
 use App\Domain\Payments\Enums\PaymentAttemptStatus;
+use App\Domain\Payments\Settings\PaymentSettings;
 use App\Domain\Shared\Exceptions\DomainRuleException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -55,6 +56,16 @@ class ChangePaymentMethod
             $order->payments()->where('status', PaymentAttemptStatus::Pending)
                 ->update(['status' => PaymentAttemptStatus::Cancelled]);
 
+            // Bank transfer: still unpaid, stock stays reserved for the transfer period; the customer gets the bank details.
+            if ($method === PaymentMethod::BankTransfer) {
+                $order->update([
+                    'payment_method' => $method,
+                    'payment_expires_at' => now()->addDays(max(1, app(PaymentSettings::class)->bank_transfer_days)),
+                ]);
+
+                return true;
+            }
+
             $order->update([
                 'payment_method' => $method,
                 'status' => OrderStatus::Confirmed,
@@ -81,7 +92,7 @@ class ChangePaymentMethod
             return false;
         }
 
-        return $method->isOnline()
+        return $method->isPrepaid()
             || ($settings->pay_in_store_enabled && $order->fulfillment === Fulfillment::Pickup);
     }
 }

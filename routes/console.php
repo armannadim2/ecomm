@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Orders\Actions\SendAbandonedCartReminders;
 use App\Domain\Payments\Actions\ReconcilePayments;
 use App\Domain\Staff\Models\Staff;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
@@ -25,6 +26,15 @@ Schedule::command('payments:reconcile')->everyFiveMinutes()->withoutOverlapping(
 
 // Products scheduled to go live (CAT-12).
 Schedule::command('catalog:publish-scheduled')->everyMinute()->withoutOverlapping();
+
+// Abandoned-cart reminder (MAIL-03): only customers who agreed to marketing e-mails, once per left-behind cart.
+Artisan::command('carts:remind-abandoned', function (SendAbandonedCartReminders $remind) {
+    $this->info('Reminders queued: '.$remind->handle());
+})->purpose('E-mail customers who left a cart behind (marketing consent required)');
+Schedule::command('carts:remind-abandoned')->hourly()->withoutOverlapping();
+
+// Scheduled sale prices start and end by themselves (MKT-03).
+Schedule::command('catalog:sync-sales')->everyMinute()->withoutOverlapping();
 
 // Backups (OPS-04): database + storage/app, kept 7 days daily / 16 days / 8 weeks… (config/backup.php).
 // The monitor e-mails BACKUP_NOTIFY_EMAIL if the newest backup is older than a day.

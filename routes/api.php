@@ -34,6 +34,10 @@ Route::post('webhooks/paypal', [PaymentWebhookController::class, 'paypal'])->mid
  * Auth: "Authorization: Bearer <key>" — keys are created by the owner in Integraciones → Claves API,
  * each with scopes (ApiScopes). 120 requests a minute per key.
  */
+// API-08: the OpenAPI description (public, no key needed). Import it in Postman, Insomnia or Swagger UI.
+Route::get('v1/openapi.yaml', fn () => response()->file(resource_path('openapi/v1.yaml'), ['Content-Type' => 'application/yaml']))
+    ->middleware('throttle:60,1')->name('api.openapi');
+
 Route::prefix('v1')
     ->middleware(['auth:sanctum', 'api.client', 'throttle:api-clients'])
     ->name('api.v1.')
@@ -93,6 +97,7 @@ Route::prefix('v1')
         });
 
         Route::middleware('abilities:'.S::ORDERS_WRITE)->group(function () {
+            Route::post('orders', [OrderController::class, 'store'])->name('orders.store');
             Route::post('orders/{order}/status', [OrderController::class, 'changeStatus'])->name('orders.status');
             Route::patch('orders/{order}', [OrderController::class, 'update'])->name('orders.update');
         });

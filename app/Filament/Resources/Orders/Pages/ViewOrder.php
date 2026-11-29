@@ -6,6 +6,7 @@ use App\Domain\Orders\Actions\ChangeOrderStatus;
 use App\Domain\Orders\Enums\Fulfillment;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Models\Order;
+use App\Domain\Payments\Actions\ConfirmBankTransfer;
 use App\Domain\Payments\Actions\RefundOrder;
 use App\Domain\Shared\Exceptions\DomainRuleException;
 use App\Filament\Resources\Orders\OrderResource;
@@ -77,6 +78,26 @@ class ViewOrder extends ViewRecord
 
         return [
             ...$statusActions,
+            // PAY-04: staff saw the transfer in the bank account.
+            Action::make('markTransferPaid')
+                ->label('Marcar como pagado')
+                ->icon('heroicon-o-banknotes')
+                ->color('success')
+                ->visible(fn () => $order->isAwaitingTransfer() && auth()->user()->can('update', $order))
+                ->requiresConfirmation()
+                ->modalHeading('Transferencia recibida')
+                ->modalDescription('Confirma que el ingreso de '.Money::format($order->total_cents).' (concepto '.$order->number.') ya está en el banco. El pedido pasa a «Confirmado», se emite la factura y el cliente recibe el recibo.')
+                ->action(function (ConfirmBankTransfer $confirm) use ($order) {
+                    try {
+                        $confirm->handle($order);
+                    } catch (DomainRuleException $e) {
+                        Notification::make()->danger()->title($e->getMessage())->send();
+
+                        return;
+                    }
+                    Notification::make()->success()->title('Pago registrado')->send();
+                    $this->redirect(OrderResource::getUrl('view', ['record' => $order]));
+                }),
             Action::make('refund')
                 ->label('Reembolsar')
                 ->icon('heroicon-o-arrow-uturn-left')
@@ -85,7 +106,7 @@ class ViewOrder extends ViewRecord
                 ->modalHeading('Devolver dinero al cliente')
                 ->modalDescription(fn () => $order->payment_method->isOnline()
                     ? 'El dinero vuelve a la misma tarjeta, Bizum o cuenta PayPal. Se emite una factura rectificativa y se avisa al cliente por correo.'
-                    : 'Pedido pagado en la tienda: devuelve el dinero en el mostrador y regístralo aquí. Se emite una factura rectificativa.')
+                    : 'Pedido pagado en la tienda o por transferencia: devuelve el dinero tú (mostrador o transferencia) y regístralo aquí. Se emite una factura rectificativa.')
                 ->schema([
                     MoneyInput::make('amount_cents')->label('Importe a devolver')->required()
                         ->default($order->refundableCents())

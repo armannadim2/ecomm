@@ -1,0 +1,701 @@
+openapi: 3.0.3
+info:
+  title: Tot & Més REST API
+  version: "1.0"
+  description: |
+    API for outside systems (POS, ERP, marketplaces): products, variants, stock, categories, brands, orders and customers.
+    Every request needs `Authorization: Bearer <key>`; keys and their scopes are created in the admin (Integraciones → Claves API).
+    Money is always whole cents, IVA included. Dates are ISO 8601. Error messages are in Spanish.
+    Rate limit: 120 requests per minute per key. Human-readable reference: docs/API.md.
+servers:
+  - url: https://staging.totymes.com/api/v1
+    description: Staging
+  - url: http://localhost:8010/api/v1
+    description: Local
+security:
+  - bearerAuth: []
+tags:
+  - name: Connection
+  - name: Products
+  - name: Variants
+  - name: Stock
+  - name: Categories
+  - name: Brands
+  - name: Orders
+  - name: Customers
+paths:
+  /:
+    get:
+      tags: [Connection]
+      summary: Check the connection (who am I, which scopes)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  store: {type: string}
+                  api_version: {type: string, example: v1}
+                  client: {type: string}
+                  scopes: {type: array, items: {type: string}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /products:
+    get:
+      tags: [Products]
+      summary: List products (scope products:read)
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [draft, pending_review, published, archived]}}
+        - {name: category, in: query, description: Category id, schema: {type: string}}
+        - {name: brand, in: query, description: Brand id, schema: {type: integer}}
+        - {name: sku, in: query, schema: {type: string}}
+        - {name: search, in: query, description: Part of the name, schema: {type: string}}
+        - {$ref: "#/components/parameters/UpdatedSince"}
+        - {$ref: "#/components/parameters/PerPage"}
+        - {$ref: "#/components/parameters/Page"}
+      responses:
+        "200":
+          description: A page of products
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Paginated"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/Product"}}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      tags: [Products]
+      summary: Create a product with its variants (scope products:write)
+      description: All-or-nothing. With `status` published, the product must be ready to sell (variant, price above 0, category).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProductInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProductEnvelope"}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /products/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    get:
+      tags: [Products]
+      summary: Get a product
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ProductEnvelope"}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+    patch:
+      tags: [Products]
+      summary: Partial update (name, descriptions, tax_class, brand_id, category_ids, SEO)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                short_description: {type: string, nullable: true}
+                description: {type: string, nullable: true}
+                tax_class: {type: string, enum: [general, reduced, super_reduced]}
+                brand_id: {type: integer, nullable: true}
+                category_ids: {type: array, items: {type: string}}
+                seo_title: {type: string, nullable: true}
+                seo_description: {type: string, nullable: true}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ProductEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+    delete:
+      tags: [Products]
+      summary: Move to the admin trash (can be restored there)
+      responses:
+        "204": {description: Deleted}
+  /products/{id}/publish:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    post:
+      tags: [Products]
+      summary: Publish (422 if it is not ready to sell)
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ProductEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /products/{id}/unpublish:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+      - {name: archive, in: query, description: "1 = archive instead of back to draft", schema: {type: integer, enum: [0, 1]}}
+    post:
+      tags: [Products]
+      summary: Back to draft (or archive)
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ProductEnvelope"}}}}
+  /products/{id}/images:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    post:
+      tags: [Products]
+      summary: Upload an image (JPEG, PNG or WebP, up to 10 MB and 8000 px)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: {type: string, format: binary}
+                alt: {type: string}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/ProductEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /products/{id}/images/{imageId}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+      - {name: imageId, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Products]
+      summary: Delete an image
+      responses:
+        "204": {description: Deleted}
+  /products/{id}/variants:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    post:
+      tags: [Variants]
+      summary: Add a variant to a product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/VariantInput"}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/VariantEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /variants:
+    get:
+      tags: [Variants]
+      summary: List variants (the POS looks a barcode up here)
+      parameters:
+        - {name: sku, in: query, schema: {type: string}}
+        - {name: barcode, in: query, schema: {type: string}}
+        - {name: low_stock, in: query, schema: {type: integer, enum: [0, 1]}}
+        - {$ref: "#/components/parameters/UpdatedSince"}
+        - {$ref: "#/components/parameters/PerPage"}
+        - {$ref: "#/components/parameters/Page"}
+      responses:
+        "200":
+          description: A page of variants
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Paginated"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/Variant"}}
+  /variants/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    get:
+      tags: [Variants]
+      summary: Get a variant
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/VariantEnvelope"}}}}
+    patch:
+      tags: [Variants]
+      summary: Update a variant (not its stock: use /stock)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/VariantInput"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/VariantEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+    delete:
+      tags: [Variants]
+      summary: Delete a variant (refused if it is the product's only one)
+      responses:
+        "204": {description: Deleted}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /stock/adjust:
+    post:
+      tags: [Stock]
+      summary: Add or remove units in one batch (scope stock:write)
+      description: Applied completely or not at all. Up to 200 lines; identify each line by `sku` or `variant_id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                reason: {type: string, example: "Venta TPV #1234"}
+                items:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [change]
+                    properties:
+                      sku: {type: string}
+                      variant_id: {type: string}
+                      change: {type: integer, example: -1}
+                      reason: {type: string}
+      responses:
+        "200": {description: The variants with their new stock, content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: "#/components/schemas/Variant"}}}}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /stock/set:
+    post:
+      tags: [Stock]
+      summary: Set counted quantities (inventory)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                reason: {type: string, example: Inventario noviembre}
+                items:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [quantity]
+                    properties:
+                      sku: {type: string}
+                      variant_id: {type: string}
+                      quantity: {type: integer, minimum: 0}
+                      reason: {type: string}
+      responses:
+        "200": {description: The variants with their new stock, content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: "#/components/schemas/Variant"}}}}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /categories:
+    get:
+      tags: [Categories]
+      summary: List categories (scope categories:read)
+      parameters:
+        - {name: parent, in: query, description: Parent category id, schema: {type: string}}
+        - {name: visible, in: query, schema: {type: integer, enum: [0, 1]}}
+        - {$ref: "#/components/parameters/UpdatedSince"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: "#/components/schemas/Category"}}}}}}}
+    post:
+      tags: [Categories]
+      summary: Create a category (scope categories:write)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CategoryInput"}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/CategoryEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /categories/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    get:
+      tags: [Categories]
+      summary: Get a category
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/CategoryEnvelope"}}}}
+    patch:
+      tags: [Categories]
+      summary: Update a category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CategoryInput"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/CategoryEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+    delete:
+      tags: [Categories]
+      summary: Delete (refused while it has subcategories)
+      responses:
+        "204": {description: Deleted}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /brands:
+    get:
+      tags: [Brands]
+      summary: List brands
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: "#/components/schemas/Brand"}}}}}}}
+    post:
+      tags: [Brands]
+      summary: Create a brand
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrandInput"}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {type: object, properties: {data: {$ref: "#/components/schemas/Brand"}}}}}}
+  /brands/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    get:
+      tags: [Brands]
+      summary: Get a brand
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {data: {$ref: "#/components/schemas/Brand"}}}}}}
+    patch:
+      tags: [Brands]
+      summary: Update a brand
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrandInput"}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {data: {$ref: "#/components/schemas/Brand"}}}}}}
+    delete:
+      tags: [Brands]
+      summary: Delete a brand
+      responses:
+        "204": {description: Deleted}
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List orders, newest first (scope orders:read)
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [pending_payment, confirmed, preparing, ready_for_pickup, shipped, completed, cancelled]}}
+        - {name: payment_status, in: query, schema: {type: string, enum: [pending, paid, failed, partially_refunded, refunded]}}
+        - {name: fulfillment, in: query, schema: {type: string, enum: [pickup, delivery]}}
+        - {name: number, in: query, schema: {type: string}}
+        - {name: pickup_code, in: query, description: Scan the customer's QR at the counter, schema: {type: string}}
+        - {name: email, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/UpdatedSince"}
+        - {$ref: "#/components/parameters/PerPage"}
+        - {$ref: "#/components/parameters/Page"}
+      responses:
+        "200":
+          description: A page of orders
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Paginated"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/Order"}}
+    post:
+      tags: [Orders]
+      summary: Create an order from another channel (scope orders:write)
+      description: |
+        For marketplaces, phone sales or a POS. There is no cart and no online payment: say how it was paid.
+        `payment_method` can be `pay_in_store` or `bank_transfer` (card, Bizum and PayPal are refused: charge in your own system and send `paid: true`).
+        Prices are the shop's current prices unless an item sends `unit_price_cents`. Stock is checked and taken
+        in the same request. The same `external_ref` from the same key always returns the same order (HTTP 200 the second time).
+        The customer is e-mailed only when `notify_customer` is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrderInput"}
+      responses:
+        "201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/OrderEnvelope"}}}}
+        "200": {description: The order already existed for this external_ref, content: {application/json: {schema: {$ref: "#/components/schemas/OrderEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /orders/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    get:
+      tags: [Orders]
+      summary: Get an order
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/OrderEnvelope"}}}}
+    patch:
+      tags: [Orders]
+      summary: Internal note (never shown to the customer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                staff_note: {type: string, nullable: true, maxLength: 2000}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/OrderEnvelope"}}}}
+  /orders/{id}/status:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    post:
+      tags: [Orders]
+      summary: Move the order to its next status (same rules as the admin)
+      description: Cancelling puts the stock back; ready_for_pickup and shipped e-mail the customer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [confirmed, preparing, ready_for_pickup, shipped, completed, cancelled]}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/OrderEnvelope"}}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /customers:
+    get:
+      tags: [Customers]
+      summary: List customers (scope customers:read — personal data)
+      parameters:
+        - {$ref: "#/components/parameters/UpdatedSince"}
+        - {$ref: "#/components/parameters/PerPage"}
+        - {$ref: "#/components/parameters/Page"}
+      responses:
+        "200":
+          description: A page of customers
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Paginated"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/Customer"}}
+  /customers/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/Id"}
+    get:
+      tags: [Customers]
+      summary: Get a customer
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {data: {$ref: "#/components/schemas/Customer"}}}}}}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API key created in the admin (Integraciones → Claves API)
+  parameters:
+    Id: {name: id, in: path, required: true, description: Public ULID, schema: {type: string}}
+    UpdatedSince: {name: updated_since, in: query, description: Only records changed after this moment (ISO 8601), schema: {type: string, format: date-time}}
+    PerPage: {name: per_page, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    Page: {name: page, in: query, schema: {type: integer, minimum: 1}}
+  responses:
+    Unauthorized: {description: Missing, wrong or revoked key}
+    Forbidden: {description: The key lacks the scope}
+    NotFound: {description: Not found}
+    Invalid:
+      description: Validation error or broken business rule
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: {type: string}
+              errors: {type: object, additionalProperties: {type: array, items: {type: string}}}
+  schemas:
+    Paginated:
+      type: object
+      properties:
+        links: {type: object}
+        meta: {type: object, properties: {current_page: {type: integer}, total: {type: integer}, per_page: {type: integer}}}
+    Variant:
+      type: object
+      properties:
+        id: {type: string}
+        product_id: {type: string}
+        name: {type: string, nullable: true}
+        sku: {type: string}
+        barcode: {type: string, nullable: true}
+        price_cents: {type: integer, example: 1850}
+        compare_at_price_cents: {type: integer, nullable: true}
+        currency: {type: string, example: EUR}
+        stock: {type: integer}
+        track_stock: {type: boolean}
+        low_stock_threshold: {type: integer}
+        weight_grams: {type: integer, nullable: true}
+        position: {type: integer}
+        updated_at: {type: string, format: date-time}
+    VariantEnvelope:
+      type: object
+      properties:
+        data: {$ref: "#/components/schemas/Variant"}
+    VariantInput:
+      type: object
+      properties:
+        name: {type: string}
+        sku: {type: string, maxLength: 64}
+        barcode: {type: string, nullable: true}
+        price_cents: {type: integer, minimum: 0}
+        compare_at_price_cents: {type: integer, nullable: true}
+        stock: {type: integer, minimum: 0, description: Only when creating}
+        track_stock: {type: boolean}
+        low_stock_threshold: {type: integer}
+        weight_grams: {type: integer, nullable: true}
+        position: {type: integer}
+    Product:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        slug: {type: string}
+        status: {type: string, enum: [draft, pending_review, published, archived]}
+        short_description: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        tax_class: {type: string, enum: [general, reduced, super_reduced]}
+        brand: {type: object, nullable: true}
+        categories: {type: array, items: {$ref: "#/components/schemas/Category"}}
+        variants: {type: array, items: {$ref: "#/components/schemas/Variant"}}
+        images: {type: array, items: {type: object, properties: {id: {type: string}, url: {type: string}, thumb_url: {type: string}, alt: {type: string, nullable: true}}}}
+        url: {type: string, nullable: true}
+        seo_title: {type: string, nullable: true}
+        seo_description: {type: string, nullable: true}
+        published_at: {type: string, format: date-time, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProductEnvelope:
+      type: object
+      properties:
+        data: {$ref: "#/components/schemas/Product"}
+    ProductInput:
+      type: object
+      required: [name, variants]
+      properties:
+        name: {type: string}
+        short_description: {type: string}
+        description: {type: string, description: Basic HTML is allowed (it is cleaned when shown)}
+        tax_class: {type: string, enum: [general, reduced, super_reduced], default: general}
+        brand_id: {type: integer}
+        category_ids: {type: array, items: {type: string}}
+        status: {type: string, enum: [draft, published], default: draft}
+        variants: {type: array, minItems: 1, items: {$ref: "#/components/schemas/VariantInput"}}
+    Category:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        slug: {type: string}
+        parent_id: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        position: {type: integer}
+        is_visible: {type: boolean}
+    CategoryEnvelope:
+      type: object
+      properties:
+        data: {$ref: "#/components/schemas/Category"}
+    CategoryInput:
+      type: object
+      properties:
+        name: {type: string}
+        parent_id: {type: string, nullable: true}
+        description: {type: string, nullable: true}
+        position: {type: integer}
+        is_visible: {type: boolean}
+        seo_title: {type: string, nullable: true}
+        seo_description: {type: string, nullable: true}
+    Brand:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        slug: {type: string}
+        is_visible: {type: boolean}
+    BrandInput:
+      type: object
+      properties:
+        name: {type: string}
+        is_visible: {type: boolean}
+    Customer:
+      type: object
+      properties:
+        id: {type: string}
+        first_name: {type: string}
+        last_name: {type: string}
+        email: {type: string}
+        phone: {type: string, nullable: true}
+        marketing_consent: {type: boolean}
+        created_at: {type: string, format: date-time}
+    Order:
+      type: object
+      properties:
+        id: {type: string}
+        number: {type: string, example: TM-2026-00042}
+        status: {type: string}
+        fulfillment: {type: string, enum: [pickup, delivery]}
+        payment_method: {type: string}
+        payment_status: {type: string}
+        pickup_code: {type: string, nullable: true}
+        totals:
+          type: object
+          properties:
+            currency: {type: string, example: EUR}
+            subtotal_cents: {type: integer}
+            savings_cents: {type: integer}
+            discount_cents: {type: integer, description: Coupon or automatic discount taken off the products}
+            coupon_code: {type: string, nullable: true}
+            shipping_cents: {type: integer}
+            tax_cents: {type: integer}
+            total_cents: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: {type: string, nullable: true}
+              variant_id: {type: string, nullable: true}
+              name: {type: string}
+              sku: {type: string}
+              quantity: {type: integer}
+              unit_price_cents: {type: integer}
+              line_total_cents: {type: integer}
+    OrderEnvelope:
+      type: object
+      properties:
+        data: {$ref: "#/components/schemas/Order"}
+    OrderInput:
+      type: object
+      required: [fulfillment, payment_method, customer, items]
+      properties:
+        external_ref: {type: string, maxLength: 100, description: Your order number; makes the request idempotent, example: AMZ-1001}
+        channel: {type: string, maxLength: 60, example: Marketplace}
+        fulfillment: {type: string, enum: [pickup, delivery]}
+        payment_method: {type: string, enum: [pay_in_store, bank_transfer]}
+        paid: {type: boolean, description: "true = the money was received: the order is confirmed and invoiced"}
+        notify_customer: {type: boolean, default: false}
+        note: {type: string, maxLength: 1000}
+        shipping_cents: {type: integer, minimum: 0, description: Delivery cost you charged (IVA included)}
+        customer:
+          type: object
+          required: [first_name, last_name, email, phone]
+          properties:
+            first_name: {type: string}
+            last_name: {type: string}
+            email: {type: string, format: email}
+            phone: {type: string}
+            tax_id: {type: string, nullable: true, description: NIF/NIE/CIF for a full invoice}
+        shipping_address:
+          type: object
+          description: Required for delivery (line1, postal_code, city)
+          properties:
+            line1: {type: string}
+            line2: {type: string}
+            postal_code: {type: string}
+            city: {type: string}
+            province: {type: string}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [quantity]
+            properties:
+              sku: {type: string}
+              variant_id: {type: string}
+              quantity: {type: integer, minimum: 1}
+              unit_price_cents: {type: integer, minimum: 0, description: Your price; default is the shop's current price}

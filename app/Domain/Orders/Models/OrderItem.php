@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
     'product_id', 'product_variant_id', 'product_name', 'variant_name', 'sku',
-    'unit_price_cents', 'compare_at_price_cents', 'quantity', 'tax_rate', 'line_total_cents',
+    'unit_price_cents', 'compare_at_price_cents', 'quantity', 'tax_rate', 'line_total_cents', 'discount_cents',
 ])]
 class OrderItem extends Model
 {
@@ -22,6 +22,7 @@ class OrderItem extends Model
             'quantity' => 'integer',
             'tax_rate' => 'integer',
             'line_total_cents' => 'integer',
+            'discount_cents' => 'integer',
         ];
     }
 

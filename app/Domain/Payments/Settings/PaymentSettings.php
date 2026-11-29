@@ -38,6 +38,18 @@ class PaymentSettings extends Settings
 
     public int $reservation_minutes;
 
+    /** PAY-04: bank transfer. Staff mark the order as paid when the money arrives. */
+    public bool $bank_transfer_enabled;
+
+    public ?string $bank_iban;
+
+    public ?string $bank_account_holder;
+
+    public ?string $bank_name;
+
+    /** Days the customer has to send the transfer before the order is cancelled. */
+    public int $bank_transfer_days;
+
     public static function group(): string
     {
         return 'payments';
@@ -71,6 +83,17 @@ class PaymentSettings extends Settings
     public function paypalReady(): bool
     {
         return $this->paypal_enabled && $this->paypalConfigured();
+    }
+
+    public function bankTransferReady(): bool
+    {
+        return $this->bank_transfer_enabled && filled($this->bank_iban) && filled($this->bank_account_holder);
+    }
+
+    /** Anything other than paying in store: home delivery needs one of these. */
+    public function anyPrepaidReady(): bool
+    {
+        return $this->anyOnlineReady() || $this->bankTransferReady();
     }
 
     public function anyOnlineReady(): bool

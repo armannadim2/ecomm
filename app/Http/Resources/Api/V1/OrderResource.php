@@ -42,6 +42,8 @@ class OrderResource extends JsonResource
                 'currency' => 'EUR',
                 'subtotal_cents' => $this->subtotal_cents,
                 'savings_cents' => $this->savings_cents,
+                'discount_cents' => $this->discount_cents,
+                'coupon_code' => $this->coupon_code,
                 'shipping_cents' => $this->shipping_cents,
                 'tax_cents' => $this->tax_cents,
                 'total_cents' => $this->total_cents,

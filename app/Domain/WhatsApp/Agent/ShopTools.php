@@ -82,7 +82,7 @@ class ShopTools
             'recogida_en_tienda' => $checkout->pickup_enabled
                 ? 'Gratis. Se pide en la web y se recoge en la tienda con el código de recogida del correo y un documento de identidad. '.$texts->text('note').' Guardamos el pedido 15 días.'
                 : 'No disponible ahora mismo.',
-            'envio_a_domicilio' => $checkout->delivery_enabled && $payments->anyOnlineReady()
+            'envio_a_domicilio' => $checkout->delivery_enabled && $payments->anyPrepaidReady()
                 ? 'Península: '.Money::format($checkout->delivery_cost_cents).', Baleares: '.Money::format($checkout->balearics_cost_cents)
                     .($checkout->free_delivery_threshold_cents > 0 ? ', gratis desde '.Money::format($checkout->free_delivery_threshold_cents).($checkout->balearics_free_delivery ? '' : ' (solo Península)') : '')
                     .($checkout->local_delivery_enabled ? '. Entrega local con reparto propio: '.Money::format($checkout->local_delivery_cost_cents) : '')
@@ -93,6 +93,7 @@ class ShopTools
                 $payments->cardReady() ? 'tarjeta' : null,
                 $payments->bizumReady() ? 'Bizum' : null,
                 $payments->paypalReady() ? 'PayPal' : null,
+                $payments->bankTransferReady() ? 'transferencia bancaria' : null,
             ])->filter()->implode(', ') ?: 'Consultar con la tienda.',
             'como_comprar' => 'Por WhatsApp no se pueden hacer pedidos ni pagos: el cliente compra en la web (enlace del producto) o directamente en la tienda.',
             'devoluciones' => '14 días naturales desde la recogida o entrega para compras online (derecho de desistimiento). Lo más fácil es traerlo a la tienda. Para iniciar una devolución, pasa la conversación a una persona.',

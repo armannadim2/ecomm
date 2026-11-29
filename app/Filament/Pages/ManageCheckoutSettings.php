@@ -44,7 +44,7 @@ class ManageCheckoutSettings extends SettingsPage
 
     public function form(Schema $schema): Schema
     {
-        $online = app(PaymentSettings::class)->anyOnlineReady();
+        $online = app(PaymentSettings::class)->anyPrepaidReady();
 
         return $schema->columns(1)->components([
             Section::make('Recogida en tienda (Click & Collect)')

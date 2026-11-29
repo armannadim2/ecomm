@@ -102,6 +102,26 @@ final class Permissions
                     'campaigns.restore' => 'Restaurar campañas',
                 ],
             ],
+            'discounts' => [
+                'label' => 'Cupones y descuentos',
+                'permissions' => [
+                    'discounts.view' => 'Ver cupones y descuentos',
+                    'discounts.create' => 'Crear cupones y descuentos',
+                    'discounts.update' => 'Editar cupones y descuentos',
+                    'discounts.delete' => 'Enviar cupones y descuentos a la papelera',
+                    'discounts.restore' => 'Restaurar cupones y descuentos',
+                ],
+            ],
+            'newsletter' => [
+                'label' => 'Boletín',
+                'permissions' => [
+                    'newsletter.view' => 'Ver boletines y suscriptores',
+                    'newsletter.create' => 'Crear boletines',
+                    'newsletter.update' => 'Editar boletines',
+                    'newsletter.delete' => 'Borrar boletines',
+                    'newsletter.send' => 'Enviar boletines a los suscriptores',
+                ],
+            ],
             'staff' => [
                 'label' => 'Equipo',
                 'permissions' => [
@@ -159,11 +179,15 @@ final class Permissions
 
         $pagesEdit = ['pages.view', 'pages.create', 'pages.update'];
         $campaignsEdit = ['campaigns.view', 'campaigns.create', 'campaigns.update'];
+        $discountsEdit = ['discounts.view', 'discounts.create', 'discounts.update'];
+        $newsletterEdit = ['newsletter.view', 'newsletter.create', 'newsletter.update'];
 
         return [
             'Gerente' => [
                 ...$catalogAll, ...$pagesEdit, 'pages.delete', 'pages.restore',
                 ...$campaignsEdit, 'campaigns.delete', 'campaigns.restore',
+                ...$discountsEdit, 'discounts.delete', 'discounts.restore',
+                ...$newsletterEdit, 'newsletter.delete', 'newsletter.send',
                 'customers.view', 'staff.view', 'activity.view', 'settings.manage',
                 'orders.view', 'orders.update', 'orders.refund',
                 'returns.view', 'returns.update',
@@ -175,6 +199,7 @@ final class Permissions
                 'brands.view', 'brands.create', 'brands.update',
                 ...$pagesEdit,
                 ...$campaignsEdit,
+                ...$newsletterEdit,
             ],
             // Uploads products into the store; an owner/manager reviews them before they go live.
             'Colaborador' => ['products.submit', 'categories.view', 'brands.view'],

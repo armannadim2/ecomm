@@ -9,7 +9,10 @@ use App\Http\Controllers\Store\CartController;
 use App\Http\Controllers\Store\CatalogController;
 use App\Http\Controllers\Store\CheckoutController;
 use App\Http\Controllers\Store\CookieConsentController;
+use App\Http\Controllers\Store\FavouriteController;
 use App\Http\Controllers\Store\LocaleController;
+use App\Http\Controllers\Store\MarketingUnsubscribeController;
+use App\Http\Controllers\Store\NewsletterController;
 use App\Http\Controllers\Store\PageController;
 use App\Http\Controllers\Store\PaymentController;
 use App\Http\Controllers\Store\ReturnRequestController;
@@ -30,15 +33,23 @@ Route::middleware('page.cache')->group(function () {
     Route::get('/producto/{slug}', [CatalogController::class, 'product'])->name('store.product');
     Route::get('/pagina/{slug}', [PageController::class, 'show'])->name('store.page');
 });
+Route::get('/producto/{slug}/vista-rapida', [CatalogController::class, 'quickView'])->name('store.product.quick')->middleware('throttle:120,1');
 Route::get('/buscar', [CatalogController::class, 'search'])->name('store.search')->middleware('throttle:60,1');
 Route::get('/sitemap.xml', [PageController::class, 'sitemap'])->name('store.sitemap');
 Route::get('/robots.txt', [PageController::class, 'robots'])->name('store.robots');
 Route::get('/idioma/{locale}', LocaleController::class)->name('locale.switch');
 
+// Favourites (STORE-06): guests keep them in the session, customers on their account.
+Route::get('/favoritos', [FavouriteController::class, 'index'])->name('store.favourites');
+Route::get('/favoritos/ids', [FavouriteController::class, 'ids'])->name('favourites.ids');
+Route::post('/favoritos/{ulid}', [FavouriteController::class, 'toggle'])->name('favourites.toggle')->middleware('throttle:60,1');
+
 // Cart and checkout
 Route::get('/cesta', [CartController::class, 'show'])->name('cart.show');
 Route::get('/cesta/resumen', [CartController::class, 'summary'])->name('cart.summary');
 Route::post('/cesta', [CartController::class, 'add'])->name('cart.add')->middleware('throttle:60,1');
+Route::post('/cesta/cupon', [CartController::class, 'applyCoupon'])->name('cart.coupon')->middleware('throttle:15,1');
+Route::delete('/cesta/cupon', [CartController::class, 'removeCoupon'])->name('cart.coupon.remove');
 Route::patch('/cesta/{variant}', [CartController::class, 'update'])->name('cart.update');
 Route::delete('/cesta/{variant}', [CartController::class, 'remove'])->name('cart.remove');
 Route::delete('/cesta', [CartController::class, 'clear'])->name('cart.clear');
@@ -55,6 +66,15 @@ Route::get('/pago/paypal/{payment}/cancelado', [PaymentController::class, 'paypa
 
 // Invoice PDF for the customer (signed link or own account).
 Route::get('/factura/{invoice}', [InvoiceController::class, 'customer'])->name('invoice.download')->middleware('throttle:30,1');
+
+// Newsletter (MKT-04): sign-up with double opt-in, confirmation and unsubscribe links from the e-mails.
+Route::post('/boletin', [NewsletterController::class, 'subscribe'])->name('newsletter.subscribe')->middleware('throttle:6,1');
+Route::get('/boletin/confirmar/{subscriber}', [NewsletterController::class, 'confirm'])->middleware(['signed', 'throttle:20,1'])->name('newsletter.confirm');
+Route::get('/boletin/baja/{subscriber}', [NewsletterController::class, 'unsubscribe'])->middleware(['signed', 'throttle:20,1'])->name('newsletter.unsubscribe');
+
+// One-click unsubscribe from marketing e-mails (signed link in every marketing message).
+Route::get('/baja-comunicaciones/{customer:ulid}', MarketingUnsubscribeController::class)
+    ->middleware(['signed', 'throttle:20,1'])->name('marketing.unsubscribe');
 
 // Cookie consent (AEPD): the choice is kept in a cookie and logged with the policy version.
 Route::post('/cookies/consentimiento', CookieConsentController::class)->name('cookies.consent')->middleware('throttle:30,1');

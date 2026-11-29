@@ -21,6 +21,8 @@
     $currentIndex = $order->status === OrderStatus::PendingPayment ? -1 : array_search($order->status, $order_, true);
     $cancelled = $order->status === OrderStatus::Cancelled;
     $awaitingPayment = $order->isAwaitingOnlinePayment();
+    $awaitingTransfer = $order->isAwaitingTransfer();
+    $bank = app(\App\Domain\Payments\Settings\PaymentSettings::class);
     $paymentOpen = $awaitingPayment && ! $order->payment_expires_at?->isPast();
     $checking = $awaitingPayment && session('payment_returned');
     // Signed: the customer may be here through the signed link (no session after the bank).
@@ -47,12 +49,12 @@
     <section class="w-full bg-surface-container-low px-4 py-10 md:px-12">
         <div class="mx-auto flex max-w-[1320px] flex-col justify-between gap-6 md:flex-row md:items-center">
             <div class="flex items-start gap-4 sm:items-center">
-                <span @class(['flex size-14 shrink-0 items-center justify-center rounded-full shadow-sm', 'bg-success-container text-on-success-fixed-variant' => ! $cancelled && ! $awaitingPayment, 'bg-error-container text-error' => $cancelled, 'bg-secondary-container text-secondary' => $awaitingPayment]) aria-hidden="true">
-                    @svg($cancelled ? 'heroicon-s-x-circle' : ($awaitingPayment ? 'heroicon-s-clock' : 'heroicon-s-check-circle'), 'size-8')
+                <span @class(['flex size-14 shrink-0 items-center justify-center rounded-full shadow-sm', 'bg-success-container text-on-success-fixed-variant' => ! $cancelled && ! $awaitingPayment && ! $awaitingTransfer, 'bg-error-container text-error' => $cancelled, 'bg-secondary-container text-secondary' => $awaitingPayment || $awaitingTransfer]) aria-hidden="true">
+                    @svg($cancelled ? 'heroicon-s-x-circle' : ($awaitingPayment || $awaitingTransfer ? 'heroicon-s-clock' : 'heroicon-s-check-circle'), 'size-8')
                 </span>
                 <div class="flex flex-col">
                     <div class="mb-1 flex flex-wrap items-center gap-2">
-                        <span @class(['rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase text-white', 'bg-success' => ! $cancelled && ! $awaitingPayment, 'bg-secondary' => $awaitingPayment, 'bg-error' => $cancelled])>{{ __($order->status->getLabel()) }}</span>
+                        <span @class(['rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase text-white', 'bg-success' => ! $cancelled && ! $awaitingPayment && ! $awaitingTransfer, 'bg-secondary' => $awaitingPayment || $awaitingTransfer, 'bg-error' => $cancelled])>{{ __($order->status->getLabel()) }}</span>
                         <span class="text-xs font-medium text-on-surface-variant">{{ __('Ref.') }} #{{ $order->number }} · {{ __('Realizado el :date', ['date' => $placed->isoFormat('LLL')]) }}</span>
                     </div>
                     <h1 class="text-2xl font-extrabold tracking-tight text-primary sm:text-[32px] sm:leading-10">
@@ -62,6 +64,8 @@
                             {{ __('Estamos confirmando tu pago…') }}
                         @elseif ($awaitingPayment)
                             {{ __('Falta completar el pago') }}
+                        @elseif ($awaitingTransfer)
+                            {{ __('Pedido reservado: falta la transferencia') }}
                         @else
                             {{ __('¡Pedido confirmado! Gracias, :name', ['name' => $order->first_name]) }}
                         @endif
@@ -78,8 +82,10 @@
                                 {{ __('El tiempo para pagar ha terminado. Si ya has pagado, lo confirmaremos en unos minutos.') }}
                             @endif
                         </p>
+                    @elseif ($awaitingTransfer)
+                        <p class="mt-1 text-sm text-on-surface-variant">{{ __('Guardamos tus productos hasta el :date. Prepararemos el pedido en cuanto veamos el ingreso.', ['date' => $order->payment_expires_at?->timezone('Europe/Madrid')->locale(app()->getLocale())->isoFormat('LL')]) }}</p>
                     @endif
-                    @unless ($cancelled || $awaitingPayment)
+                    @unless ($cancelled || $awaitingPayment || $awaitingTransfer)
                         <p class="mt-1 text-sm text-on-surface-variant">
                             {!! __('Hemos enviado el resumen a :email y te avisaremos cuando :when.', [
                                 'email' => '<span class="font-bold text-on-surface">'.e($order->email).'</span>',
@@ -113,6 +119,25 @@
         </div>
     </section>
 
+    {{-- PAY-04: bank details to make the transfer --}}
+    @if ($awaitingTransfer)
+        <section class="mx-auto mt-6 max-w-[1320px] px-4 md:px-12" aria-labelledby="transferencia-titulo">
+            <div class="flex flex-col gap-3 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-secondary/40 md:p-6">
+                <h2 id="transferencia-titulo" class="flex items-center gap-2 text-lg font-extrabold text-primary">@svg('heroicon-o-banknotes', 'size-6 text-secondary') {{ __('Datos para hacer la transferencia') }}</h2>
+                <dl class="grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+                    <div><dt class="text-on-surface-variant">{{ __('Titular') }}</dt><dd class="font-bold text-primary">{{ $bank->bank_account_holder }}</dd></div>
+                    <div><dt class="text-on-surface-variant">IBAN</dt><dd class="select-all font-bold tracking-wide text-primary">{{ $bank->bank_iban }}</dd></div>
+                    @if (filled($bank->bank_name))
+                        <div><dt class="text-on-surface-variant">{{ __('Banco') }}</dt><dd class="font-bold text-primary">{{ $bank->bank_name }}</dd></div>
+                    @endif
+                    <div><dt class="text-on-surface-variant">{{ __('Importe') }}</dt><dd class="font-bold text-primary">{{ Money::format($order->total_cents) }}</dd></div>
+                    <div><dt class="text-on-surface-variant">{{ __('Concepto') }}</dt><dd class="select-all font-bold text-primary">{{ $order->number }}</dd></div>
+                </dl>
+                <p class="text-xs text-on-surface-variant">{{ __('Escribe el número de pedido en el concepto para que podamos identificar tu pago.') }}</p>
+            </div>
+        </section>
+    @endif
+
     @if (session('payment_error') && ! $order->payment_status->isPaid())
         <div class="mx-auto mt-6 max-w-[1320px] px-4 md:px-12" role="alert">
             <p class="flex items-center gap-2 rounded-xl bg-error-container px-4 py-3 text-sm font-semibold text-error">@svg('heroicon-o-exclamation-triangle', 'size-5 shrink-0') {{ session('payment_error') }}</p>
@@ -137,6 +162,7 @@
                                 \App\Domain\Orders\Enums\PaymentMethod::Bizum => [__('Bizum'), __('Pago instantáneo desde la app de tu banco'), 'heroicon-o-qr-code'],
                                 \App\Domain\Orders\Enums\PaymentMethod::Card => [__('Tarjeta de crédito o débito'), 'Visa · Mastercard · Maestro', 'heroicon-o-credit-card'],
                                 \App\Domain\Orders\Enums\PaymentMethod::PayPal => [__('PayPal'), __('Paga con tu cuenta PayPal'), 'heroicon-o-wallet'],
+                                \App\Domain\Orders\Enums\PaymentMethod::BankTransfer => [__('Transferencia bancaria'), __('Te damos los datos del banco y preparamos el pedido al recibir el ingreso'), 'heroicon-o-banknotes'],
                                 \App\Domain\Orders\Enums\PaymentMethod::PayInStore => [__('Pagar en la tienda al recoger'), __('Efectivo, tarjeta o Bizum en el mostrador de la tienda'), 'heroicon-o-building-storefront'],
                             };
                         @endphp
@@ -160,8 +186,9 @@
                 </div>
                 @error('payment_method') <p class="text-sm text-error">{{ $message }}</p> @enderror
                 <button type="submit" class="flex items-center justify-center gap-2 self-start rounded-xl bg-secondary px-5 py-3 text-sm font-extrabold text-white shadow-cta transition-colors hover:bg-secondary-hover">
-                    <span x-show="payment !== 'pay_in_store'" class="flex items-center gap-2">@svg('heroicon-s-lock-closed', 'size-5') {{ __('Pagar ahora · :amount', ['amount' => Money::format($order->total_cents)]) }}</span>
+                    <span x-show="payment !== 'pay_in_store' && payment !== 'bank_transfer'" class="flex items-center gap-2">@svg('heroicon-s-lock-closed', 'size-5') {{ __('Pagar ahora · :amount', ['amount' => Money::format($order->total_cents)]) }}</span>
                     <span x-cloak x-show="payment === 'pay_in_store'" class="flex items-center gap-2">@svg('heroicon-s-building-storefront', 'size-5') {{ __('Confirmar y pagar en la tienda') }}</span>
+                    <span x-cloak x-show="payment === 'bank_transfer'" class="flex items-center gap-2">@svg('heroicon-s-banknotes', 'size-5') {{ __('Pagar por transferencia bancaria') }}</span>
                 </button>
             </form>
         </section>
@@ -337,6 +364,12 @@
                                 <span class="font-bold">-{{ Money::format($order->savings_cents) }}</span>
                             </div>
                         @endif
+                        @if ($order->discount_name || $order->coupon_code)
+                            <div class="flex items-center justify-between text-success">
+                                <span class="flex items-center gap-1">@svg('heroicon-o-ticket', 'size-4') {{ $order->coupon_code ? __('Cupón :code', ['code' => $order->coupon_code]) : $order->discount_name }}</span>
+                                <span class="font-bold">{{ $order->discount_cents > 0 ? '-'.Money::format($order->discount_cents) : __('Envío gratis') }}</span>
+                            </div>
+                        @endif
                         <div class="flex items-center justify-between text-on-surface-variant">
                             <span>{{ $isPickup ? __('Recogida en tienda') : __('Envío a domicilio') }}</span>
                             <span class="font-bold {{ $order->shipping_cents === 0 ? 'uppercase text-success' : 'text-primary' }}">{{ $order->shipping_cents === 0 ? __('GRATIS') : Money::format($order->shipping_cents) }}</span>
@@ -362,7 +395,7 @@
                 <div class="flex flex-col gap-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-outline-variant/60">
                     <h4 class="flex items-center gap-2 text-lg font-bold text-primary">@svg('heroicon-o-check-badge', 'size-6 text-secondary') {{ __('Servicio de barrio garantizado') }}</h4>
                     <div class="flex flex-col gap-2 text-xs text-on-surface-variant">
-                        <p class="flex items-start gap-2.5">@svg('heroicon-o-arrow-path', 'mt-0.5 size-5 shrink-0 text-success') <span>{!! __(':strong si cambias de idea, devuelve el producto en la tienda física con tu tique en el móvil.', ['strong' => '<strong class="font-semibold text-primary">'.e(__('30 días de devolución:')).'</strong>']) !!}</span></p>
+                        <p class="flex items-start gap-2.5">@svg('heroicon-o-arrow-path', 'mt-0.5 size-5 shrink-0 text-success') <span>{!! __(':strong si cambias de idea, pide la devolución desde Mi cuenta o trae el producto a la tienda con tu tique.', ['strong' => '<strong class="font-semibold text-primary">'.e(__('14 días de devolución:')).'</strong>']) !!}</span></p>
                         <p class="flex items-start gap-2.5">@svg('heroicon-o-face-smile', 'mt-0.5 size-5 shrink-0 text-secondary') <span>{!! __(':strong puedes abrir y comprobar el paquete con nuestro equipo antes de irte.', ['strong' => '<strong class="font-semibold text-primary">'.e(__('Revisión en el mostrador:')).'</strong>']) !!}</span></p>
                     </div>
                     @if ($store->phone)

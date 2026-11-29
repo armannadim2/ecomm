@@ -21,7 +21,7 @@ use Spatie\Activitylog\Traits\LogsActivity;
  * only through AdjustStock, so every change is logged with a reason.
  */
 #[Fillable([
-    'name', 'sku', 'barcode', 'price_cents', 'compare_at_price_cents', 'stock',
+    'name', 'sku', 'barcode', 'price_cents', 'compare_at_price_cents', 'sale_price_cents', 'sale_starts_at', 'sale_ends_at', 'stock',
     'track_stock', 'low_stock_threshold', 'weight_grams', 'position',
 ])]
 #[UseFactory(ProductVariantFactory::class)]
@@ -40,6 +40,11 @@ class ProductVariant extends Model
         return [
             'price_cents' => 'integer',
             'compare_at_price_cents' => 'integer',
+            'sale_price_cents' => 'integer',
+            'sale_original_price_cents' => 'integer',
+            'sale_original_compare_at_cents' => 'integer',
+            'sale_starts_at' => 'datetime',
+            'sale_ends_at' => 'datetime',
             'track_stock' => 'boolean',
             'stock' => 'integer',
             'low_stock_threshold' => 'integer',
