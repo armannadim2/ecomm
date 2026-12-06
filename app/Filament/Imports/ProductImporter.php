@@ -87,6 +87,20 @@ class ProductImporter extends Importer
     /** Checks everything that could fail before anything is written. */
     protected function afterValidate(): void
     {
+        // A file saved again by Excel: long numbers become "8,43522E+12" (digits lost, so many rows would
+        // share one SKU and overwrite each other) and accents are no longer UTF-8 ("Sart�n").
+        foreach (['sku' => 'referencia', 'barcode' => 'código de barras'] as $field => $label) {
+            if (preg_match('/^\d+([.,]\d+)?E\+?\d+$/i', trim((string) ($this->data[$field] ?? '')))) {
+                throw new RowImportFailedException('La '.$label.' «'.$this->data[$field].'» está en notación científica: Excel ha cambiado el número. Usa el archivo original o la Plantilla Excel (formato texto) y guárdalo como CSV UTF-8.');
+            }
+        }
+
+        foreach ($this->data as $value) {
+            if (is_string($value) && ! mb_check_encoding($value, 'UTF-8')) {
+                throw new RowImportFailedException('El archivo no está guardado en UTF-8 (los acentos salen mal). En Excel usa «Guardar como → CSV UTF-8».');
+            }
+        }
+
         if (! $this->record->exists && blank($this->data['product'] ?? null)) {
             throw new RowImportFailedException('Falta el nombre del producto para la nueva referencia '.$this->data['sku'].'.');
         }

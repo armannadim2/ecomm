@@ -8,6 +8,7 @@ use App\Domain\Catalog\Models\Category;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Models\ProductVariant;
 use App\Domain\Content\Models\Page;
+use App\Domain\Customers\Models\Customer;
 use App\Domain\Integrations\WebhookObserver;
 use App\Domain\Invoices\Listeners\IssueInvoiceForPaidOrder;
 use App\Domain\Marketing\Models\Campaign;
@@ -23,11 +24,13 @@ use App\Domain\WhatsApp\Agent\AgentModel;
 use App\Domain\WhatsApp\Agent\ClaudeAgentModel;
 use App\Http\Middleware\PageCache;
 use App\Http\View\StoreLayoutComposer;
+use Filament\Facades\Filament;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -57,6 +60,10 @@ class AppServiceProvider extends ServiceProvider
 
         // WhatsApp assistant: Claude via the Anthropic SDK (tests bind a scripted fake).
         $this->app->bind(AgentModel::class, ClaudeAgentModel::class);
+
+        // Filament imports/exports load the staff member who started them from the queue; without this
+        // they look for App\Models\User and every import job fails.
+        $this->app->bind(Authenticatable::class, Staff::class);
     }
 
     /** MAIL-02: the verification and password-reset e-mails of customers use the shop's e-mail layout and language. */
@@ -66,14 +73,22 @@ class AppServiceProvider extends ServiceProvider
             ->subject(__('Verifica tu correo en :store', ['store' => app(StoreSettings::class)->store_name]))
             ->view('emails.auth.verify', ['url' => $url, 'customer' => $notifiable, 'store' => app(StoreSettings::class)]));
 
-        ResetPassword::toMailUsing(fn (object $notifiable, string $token) => (new MailMessage)
-            ->subject(__('Restablece tu contraseña de :store', ['store' => app(StoreSettings::class)->store_name]))
-            ->view('emails.auth.reset', [
-                'url' => route('password.reset', ['token' => $token, 'email' => $notifiable->getEmailForPasswordReset()]),
-                'customer' => $notifiable,
-                'store' => app(StoreSettings::class),
-                'minutes' => (int) config('auth.passwords.'.config('auth.defaults.passwords').'.expire', 60),
-            ]));
+        // The callback is shared with Filament's own ResetPassword (same parent class), so staff get
+        // a plain message with the admin panel's reset link instead of the customer template.
+        ResetPassword::toMailUsing(fn (object $notifiable, string $token) => $notifiable instanceof Customer
+            ? (new MailMessage)
+                ->subject(__('Restablece tu contraseña de :store', ['store' => app(StoreSettings::class)->store_name]))
+                ->view('emails.auth.reset', [
+                    'url' => route('password.reset', ['token' => $token, 'email' => $notifiable->getEmailForPasswordReset()]),
+                    'customer' => $notifiable,
+                    'store' => app(StoreSettings::class),
+                    'minutes' => (int) config('auth.passwords.'.config('auth.defaults.passwords').'.expire', 60),
+                ])
+            : (new MailMessage)
+                ->subject('Restablecer la contraseña del panel de '.app(StoreSettings::class)->store_name)
+                ->line('Hemos recibido una petición para cambiar la contraseña de tu cuenta del panel de administración.')
+                ->action('Elegir una contraseña nueva', Filament::getPanel('admin')->getResetPasswordUrl($token, $notifiable))
+                ->line('El enlace caduca en '.(int) config('auth.passwords.'.config('auth.defaults.passwords').'.expire', 60).' minutos. Si no lo has pedido, ignora este correo.'));
     }
 
     public function boot(): void

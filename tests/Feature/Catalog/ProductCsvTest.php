@@ -9,6 +9,7 @@ use App\Filament\Exports\ProductExporter;
 use App\Filament\Imports\ProductImporter;
 use App\Filament\Resources\Products\Pages\ListProducts;
 use Filament\Actions\Imports\Exceptions\RowImportFailedException;
+use Filament\Actions\Imports\Jobs\ImportCsv;
 use Filament\Actions\Imports\Models\Import;
 use Filament\Facades\Filament;
 use Livewire\Livewire;
@@ -87,4 +88,31 @@ it('shows import and export only to staff allowed to use them', function () {
     actingAs(staffWithRole('Almacén'), Staff::GUARD);
     Livewire::test(ListProducts::class)
         ->assertActionHidden('import')->assertActionVisible('export');
+});
+
+it('rejects rows from a file Excel has mangled (scientific-notation SKUs, non UTF-8 text)', function () {
+    expect(fn () => importRow(['sku' => '8,43522E+12', 'product' => 'Sartén', 'price_cents' => '20,99']))
+        ->toThrow(RowImportFailedException::class, 'notación científica');
+    expect(fn () => importRow(['sku' => 'S-1', 'barcode' => '8.43522E+12', 'product' => 'Sartén', 'price_cents' => '20,99']))
+        ->toThrow(RowImportFailedException::class, 'notación científica');
+    expect(fn () => importRow(['sku' => 'S-2', 'product' => "Sart\xE9n", 'price_cents' => '20,99']))
+        ->toThrow(RowImportFailedException::class, 'UTF-8');
+
+    expect(Product::query()->count())->toBe(0)->and(ProductVariant::query()->count())->toBe(0);
+});
+
+it('runs the import job from the queue, as the staff member who started it', function () {
+    $staff = auth(Staff::GUARD)->user();
+    $import = Import::query()->create([
+        'file_name' => 'productos.csv', 'file_path' => 'productos.csv', 'importer' => ProductImporter::class,
+        'total_rows' => 1, 'user_id' => $staff->id,
+    ]);
+    $columns = ['sku' => 'sku', 'product' => 'producto', 'price_cents' => 'precio', 'categories' => 'categorias'];
+    auth(Staff::GUARD)->logout(); // the queue worker has nobody logged in
+
+    ImportCsv::dispatch($import, base64_encode(serialize([['sku' => 'Q-1', 'producto' => 'Bol', 'precio' => '3,20', 'categorias' => 'Cocina']])), $columns);
+
+    expect(ProductVariant::query()->where('sku', 'Q-1')->sole()->price_cents)->toBe(320)
+        ->and($import->fresh()->successful_rows)->toBe(1)
+        ->and($import->user)->toBeInstanceOf(Staff::class);
 });
